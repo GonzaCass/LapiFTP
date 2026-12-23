@@ -1,6 +1,6 @@
 import { Download, House, LoaderCircle, PanelLeftClose, PanelLeftOpen, Plus, Settings2, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { call, Failure, on, type Entry, type Site, type Update } from "./api";
+import { call, Failure, hostOf, on, type Entry, type Site, type Update } from "./api";
 import { DeviceView, disconnect } from "./Device";
 import { DeviceIcon } from "./devices";
 import { ConflictDialog, ConnectHelp, ImportDialog, newSite, ResumeDialog, SettingsDialog, SiteDialog, UpdateDialog } from "./dialogs";
@@ -10,7 +10,7 @@ import { cn } from "./kit/lib";
 import { Button, Loading } from "./kit/ui";
 import { ResizeEdges, send, useWindowChrome, WindowControls } from "./kit/window";
 import { Logo } from "./Logo";
-import { boot, online, open, probe, queue, settings, sites, start, update } from "./state";
+import { boot, online, open, probe, queue, saveFolders, settings, sites, start, update } from "./state";
 import { Transfers } from "./Transfers";
 
 export function App() {
@@ -34,6 +34,8 @@ export function App() {
   const fresh = update.use();
   /** Dispositivos que faltan conectar para seguir la cola: van de a uno, porque pueden pedir contraseña. */
   const todo = useRef<string[]>([]);
+  /** Carpeta favorita que se eligió en el inicio, para abrirla al terminar de conectar. */
+  const jump = useRef<{ id: string; path: string } | null>(null);
 
   useEffect(() => {
     start().then(() => { const p = boot.get()!.pending; if (Object.keys(p).length) setPending(p); }, toastError);
@@ -78,15 +80,26 @@ export function App() {
   }, []);
 
   const connect = useCallback(async (site: Site, password?: string) => {
-    if (open.get().some(o => o.site.id === site.id)) { setActive(site.id); return; }
+    if (jump.current?.id !== site.id) jump.current = null;
+    if (open.get().some(o => o.site.id === site.id)) {
+      const go = jump.current?.path;
+      jump.current = null;
+      if (go) open.set(v => v.map(o => (o.site.id === site.id ? { ...o, go } : o)));
+      setActive(site.id);
+      return;
+    }
     const mine = ++attempt.current;
     setConnecting(site.id);
     setHelp(null);
     try {
-      const r = await call<{ path: string; home: string; entries: Entry[] }>("connect", { id: site.id, quick: site.temporary ? site : null, password: password ?? null });
+      const r = await call<{ path: string; home: string; entries: Entry[]; host: string }>("connect", { id: site.id, quick: site.temporary ? site : null, password: password ?? null });
       if (mine !== attempt.current) { call("disconnect", { id: site.id }).catch(() => {}); return; }
-      open.set(v => [...v.filter(o => o.site.id !== site.id), { site, ...r }]);
-      sites.set(v => v.map(s => (s.id === site.id ? { ...s, last_used: Math.floor(Date.now() / 1000) } : s)));
+      const { host, ...rest } = r;
+      const go = jump.current?.path;
+      jump.current = null;
+      if (host !== site.host) toast(`${site.name} cambió de IP: ahora es ${host}.`);
+      open.set(v => [...v.filter(o => o.site.id !== site.id), { site: { ...site, host }, ...rest, go }]);
+      sites.set(v => v.map(s => (s.id === site.id ? { ...s, host, last_used: Math.floor(Date.now() / 1000) } : s)));
       setActive(site.id);
     } catch (e) {
       if (mine !== attempt.current) return;
@@ -126,7 +139,7 @@ export function App() {
                 <div key={s.id} className="group relative">
                   <button type="button" title={narrow ? s.name : undefined} aria-current={active === s.id ? "page" : undefined} disabled={connecting !== null && !connected} onClick={() => pick(s)} className={cn(item, active === s.id && "bg-raised", connected && !narrow && "pr-8", narrow && "justify-center")}>
                     <DeviceIcon site={s} size="sm" online={!connected && lit[s.id]} className={cn(!connected && "opacity-80")} />
-                    {!narrow && <span className="min-w-0 flex-1"><span className={cn("block truncate", connected && "font-medium")}>{s.name}</span><span className="block truncate text-[11.5px] text-subtle">{connecting === s.id ? "Conectando…" : connected ? "Conectado" : s.host}</span></span>}
+                    {!narrow && <span className="min-w-0 flex-1"><span className={cn("block truncate", connected && "font-medium")}>{s.name}</span><span className="block truncate text-[11.5px] text-subtle">{connecting === s.id ? "Conectando…" : connected ? "Conectado" : hostOf(s)}</span></span>}
                     {!narrow && connecting === s.id && <LoaderCircle className="size-3.5 animate-spin text-muted" />}
                   </button>
                   {connected && !narrow && <button type="button" title="Desconectar" aria-label={`Desconectar ${s.name}`} onClick={() => disconnect(s.id)} className="absolute top-3 right-2 grid size-5.5 place-items-center rounded-md text-subtle opacity-0 group-focus-within:opacity-100 group-hover:opacity-100 hover:bg-line-strong hover:text-fg"><X className="size-3.5" /></button>}
@@ -143,7 +156,8 @@ export function App() {
         </nav>
         <main className="flex min-w-0 flex-1 flex-col gap-2.5">
           <div className={cn("min-h-0 flex-1 overflow-y-auto", active && "hidden")}>
-            <Home connecting={connecting} onConnect={connect} onEdit={s => setEditing(s ?? newSite())} onImport={() => setImporting(true)} onFavorite={s => store({ ...s, favorite: !s.favorite })} onDuplicate={s => setEditing({ ...s, id: "", name: `${s.name} (copia)`, has_password: false })} />
+            <Home connecting={connecting} onConnect={connect} onEdit={s => setEditing(s ?? newSite())} onImport={() => setImporting(true)} onFolder={(s, path) => { jump.current = { id: s.id, path }; connect(s); }} onDropFolder={(s, path) => { saveFolders(s.id, s.folders.filter(f => f !== path)).catch(toastError); }}
+              onFavorite={s => store({ ...s, favorite: !s.favorite })} onDuplicate={s => setEditing({ ...s, id: "", name: `${s.name} (copia)`, has_password: false })} />
           </div>
           {opened.map(o => <DeviceView key={o.site.id} data={o} active={active === o.site.id} />)}
           {(active || running > 0 || busyQueue.ask > 0) && <Transfers site={active} />}

@@ -1,13 +1,13 @@
-import { ArrowDown, ArrowUp, Copy, FilePen, FolderInput, FolderOpen, FolderPlus, GitCompareArrows, Laptop, Link2, LockKeyhole, Pencil, RefreshCw, SquareArrowOutUpRight, Trash2, Unplug } from "lucide-react";
+import { ArrowDown, ArrowUp, Copy, FilePen, FolderInput, FolderOpen, FolderPlus, GitCompareArrows, Laptop, Link2, LockKeyhole, Pencil, RefreshCw, Star, SquareArrowOutUpRight, Trash2, Unplug } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent } from "react";
-import { call, on, PROTOCOLS, type Entry } from "./api";
+import { call, hostOf, on, PROTOCOLS, type Entry } from "./api";
 import { DeviceIcon } from "./devices";
 import { PermsDialog, PromptDialog } from "./dialogs";
 import { confirm, toast, toastError } from "./kit/feedback";
 import { cn, plural } from "./kit/lib";
 import { Button } from "./kit/ui";
-import { Pane, type Mark, type MenuItem } from "./Pane";
-import { boot, open, settings, type Open } from "./state";
+import { Pane, toggleFolder, type Mark, type MenuItem } from "./Pane";
+import { boot, open, saveFolders, saveSettings, settings, sites, type Open } from "./state";
 
 type Side = { path: string; entries: Entry[]; hidden?: Set<string>; loading: boolean; error: string | null };
 const memory = (id: string) => `lapiftp.local.${id}`;
@@ -24,6 +24,8 @@ export async function disconnect(id: string) {
 
 export function DeviceView({ data, active }: { data: Open; active: boolean }) {
   const { site } = data;
+  const folders = sites.use().find(s => s.id === site.id)?.folders ?? site.folders;
+  const localFolders = settings.use()?.folders ?? [];
   const id = site.id;
   const [local, setLocal] = useState<Side>({ path: "", entries: [], loading: true, error: null });
   const [remote, setRemote] = useState<Side>({ path: data.path, entries: data.entries, loading: false, error: null });
@@ -122,6 +124,22 @@ export function DeviceView({ data, active }: { data: Open; active: boolean }) {
     });
   };
 
+  useEffect(() => {
+    if (!data.go) return;
+    const path = data.go;
+    open.set(v => v.map(o => (o.site.id === id ? { ...o, go: undefined } : o)));
+    openRemote(path);
+  }, [data.go, id, openRemote]);
+
+  const star = (path: string) => { saveFolders(id, toggleFolder(folders, path)).catch(toastError); };
+  const starLocal = (path: string) => { saveSettings({ folders: toggleFolder(localFolders, path) }).catch(toastError); };
+  const starItem = (list: Entry[], dir: string, isLocal: boolean): MenuItem[] => {
+    if (list.length !== 1 || !list[0].dir) return [];
+    const path = inside(dir, list[0].name, isLocal);
+    const all = isLocal ? localFolders : folders;
+    return [{ label: toggleFolder(all, path).length < all.length ? "Quitar de favoritas" : "Agregar a favoritas", icon: <Star />, run: () => (isLocal ? starLocal : star)(path) }];
+  };
+
   const send = useCallback((up: boolean, items: { path: string; dir?: boolean; size?: number; mtime?: number | null }[], dest?: string) => {
     call<number>("enqueue", { id, up, items, dest: dest ?? (up ? now.current.remote : now.current.local), policy: null }).catch(toastError);
   }, [id]);
@@ -188,6 +206,7 @@ export function DeviceView({ data, active }: { data: Open; active: boolean }) {
       { label: "Mostrar en el Explorador", icon: <SquareArrowOutUpRight />, run: () => { call("reveal", { path: inside(local.path, list[0].name, true) }).catch(toastError); } },
       { label: "Copiar ruta", icon: <Copy />, run: () => copyPath(inside(local.path, list[0].name, true)) },
       { label: "Cambiar nombre", icon: <Pencil />, key: "F2", run: () => rename("local", list[0]) }] : []),
+    ...starItem(list, local.path, true),
     "-", { label: "Mandar a la papelera", icon: <Trash2 />, key: "Supr", danger: true, run: () => removeLocal(list) },
   ] : [
     { label: "Carpeta nueva", icon: <FolderPlus />, key: "F7", run: () => newFolder("local") }, { label: "Actualizar", icon: <RefreshCw />, key: "F5", run: refreshLocal },
@@ -198,6 +217,7 @@ export function DeviceView({ data, active }: { data: Open; active: boolean }) {
     { label: "Bajar en otra carpeta…", icon: <FolderInput />, run: () => { call<string | null>("pick_folder").then(f => { if (f) download(list, f); }, toastError); } },
     ...(list.length === 1 && !list[0].dir ? [{ label: "Editar", icon: <FilePen />, run: () => edit(list[0]) }] : []),
     ...(list.length === 1 ? [{ label: "Copiar ruta", icon: <Copy />, run: () => copyPath(inside(remote.path, list[0].name, false)) }, { label: "Cambiar nombre", icon: <Pencil />, key: "F2", run: () => rename("remote", list[0]) }] : []),
+    ...starItem(list, remote.path, false),
     { label: "Permisos", icon: <LockKeyhole />, run: () => setPerms({ name: list.length === 1 ? list[0].name : plural(list.length, "elemento", "elementos"), mode: list[0].perm ?? (list[0].dir ? "755" : "644"), run: async mode => { await run({ op: "chmod", paths: list.map(e => inside(now.current.remote, e.name, false)), mode }); refreshRemote(); } }) },
     "-", { label: "Borrar", icon: <Trash2 />, key: "Supr", danger: true, run: () => removeRemote(list) },
   ] : [
@@ -227,16 +247,16 @@ export function DeviceView({ data, active }: { data: Open; active: boolean }) {
     <div className={cn("min-h-0 flex-1 flex-col gap-2.5", active ? "flex" : "hidden")}>
       <header className="flex items-center gap-3 px-1">
         <DeviceIcon site={site} />
-        <div className="min-w-0 flex-1"><h1 className="truncate text-[17px] leading-tight font-semibold">{site.name}</h1><p className="truncate text-[12.5px] text-muted">{PROTOCOLS[site.protocol].name}, {site.user && site.auth !== "anonymous" ? `${site.user} en ` : ""}{site.host}:{site.port}</p></div>
+        <div className="min-w-0 flex-1"><h1 className="truncate text-[17px] leading-tight font-semibold">{site.name}</h1><p className="truncate text-[12.5px] text-muted">{PROTOCOLS[site.protocol].name}, {site.user && site.auth !== "anonymous" ? `${site.user} en ` : ""}<span title={site.hostname && `IP ${site.host}`}>{hostOf(site)}:{site.port}</span></p></div>
         <Toggle on={compare} onClick={() => setCompare(!compare)} icon={<GitCompareArrows />} title="Marca con un punto lo que falta o es distinto entre las dos carpetas">Comparar</Toggle>
         <Toggle on={linked} onClick={() => setLinked(!linked)} icon={<Link2 />} title="Al entrar a una carpeta de un lado, abre la misma del otro">Navegar en paralelo</Toggle>
         <Button size="sm" icon={<Unplug />} onClick={() => disconnect(id)}>Desconectar</Button>
       </header>
       {compare && <p className="flex flex-wrap gap-x-4 gap-y-1 px-1 text-[12px] text-muted">{[["bg-ok", "Solo está de ese lado"], ["bg-primary", "Más nuevo"], ["bg-warn", "Más viejo"], ["bg-bad", "Tamaño distinto"]].map(([c, t]) => <span key={t} className="flex items-center gap-1.5"><i className={cn("size-2 rounded-full", c)} />{t}</span>)}</p>}
       <div className="flex min-h-0 flex-1 gap-2.5">
-        <Pane side="local" title={<><Laptop className="size-4 text-muted" />Esta PC</>} {...local} drives={boot.get()?.drives} marks={marks?.local} dropping={drop === "local"} canUp={!!parent} onUp={() => parent && navigate("local", parent)}
+        <Pane side="local" title={<><Laptop className="size-4 text-muted" />Esta PC</>} {...local} drives={boot.get()?.drives} favorites={localFolders} onFavorite={starLocal} marks={marks?.local} dropping={drop === "local"} canUp={!!parent} onUp={() => parent && navigate("local", parent)}
           onOpen={p => navigate("local", p)} onRefresh={refreshLocal} onFile={e => upload([e])} onSend={upload} onDelete={removeLocal} onRename={e => rename("local", e)} onNewFolder={() => newFolder("local")} menu={localMenu} onDrag={(l, e) => drag("local", l, e)} />
-        <Pane side="remote" title={<><DeviceIcon site={site} size="sm" className="size-5.5 rounded-md" /><span className="max-w-32 truncate">{site.name}</span></>} {...remote} marks={marks?.remote} dropping={drop === "remote"} canUp={remote.path !== "/"} onUp={() => navigate("remote", parentRemote(remote.path))}
+        <Pane side="remote" title={<><DeviceIcon site={site} size="sm" className="size-5.5 rounded-md" /><span className="max-w-32 truncate">{site.name}</span></>} {...remote} favorites={folders} onFavorite={star} marks={marks?.remote} dropping={drop === "remote"} canUp={remote.path !== "/"} onUp={() => navigate("remote", parentRemote(remote.path))}
           onOpen={p => navigate("remote", p)} onRefresh={refreshRemote} onFile={e => download([e])} onSend={download} onDelete={removeRemote} onRename={e => rename("remote", e)} onNewFolder={() => newFolder("remote")} menu={remoteMenu} onDrag={(l, e) => drag("remote", l, e)} />
       </div>
       {ghost && <div className="pointer-events-none fixed z-50 max-w-64 truncate rounded-lg border border-primary/50 bg-raised px-3 py-1.5 text-[12.5px] font-medium shadow-xl" style={{ left: ghost.x + 14, top: ghost.y + 10 }}>{ghost.text}</div>}

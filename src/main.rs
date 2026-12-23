@@ -9,6 +9,7 @@ mod ipc;
 mod listing;
 mod local;
 mod model;
+mod names;
 mod net;
 mod remote;
 mod secret;

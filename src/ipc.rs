@@ -1,5 +1,5 @@
 //! Pedidos de la interfaz.
-use crate::{app::{App, Item}, filezilla, local, model::*, remote::Op, secret, update};
+use crate::{app::{App, Item}, filezilla, local, model::*, names, remote::Op, secret, update};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{path::PathBuf, sync::Arc, time::Duration};
@@ -55,11 +55,22 @@ pub async fn handle(app: Arc<App>, cmd: &str, a: Value) -> Res<Value> {
                 None => old.as_ref().and_then(|o| o.secret.clone()),
             };
             if let Some(o) = &old { site.last_used = o.last_used; }
+            site.hostname = site.hostname.trim().to_string();
+            // Al pasar de IP a nombre (o al revés) es el mismo equipo: su identidad ya está aceptada.
+            if st.trusted(&site.endpoint()).is_none() {
+                let same = old.as_ref().filter(|o| o.host == site.host && o.port == site.port).map(Site::endpoint);
+                let known = [Some(format!("{}:{}", site.host, site.port)), same].into_iter().flatten().find_map(|e| st.trusted(&e));
+                if let Some(print) = known { st.trust(&site.endpoint(), &print)?; }
+            }
             let id = site.id.clone();
             st.put_site(site)?;
             drop(st);
             json!({ "id": id, "sites": sites(&app) })
         }
+        "name_of" => match arg::<String>(&a, "host")?.trim().parse() {
+            Ok(ip) => json!(names::of(ip).await),
+            Err(_) => Value::Null,
+        },
         "site_delete" => {
             let id: String = arg(&a, "id")?;
             app.disconnect(&id).await;
@@ -78,7 +89,8 @@ pub async fn handle(app: Arc<App>, cmd: &str, a: Value) -> Res<Value> {
             let checks: Vec<_> = list.into_iter().map(|s| {
                 let open = on.contains(&s.id);
                 tokio::spawn(async move {
-                    let ok = open || tokio::time::timeout(Duration::from_millis(1500), tokio::net::TcpStream::connect((s.host.as_str(), s.port))).await.is_ok_and(|r| r.is_ok());
+                    let ok = open || tokio::time::timeout(Duration::from_millis(1500), tokio::net::TcpStream::connect((s.host.as_str(), s.port))).await.is_ok_and(|r| r.is_ok())
+                        || names::locate(&s).await != s.host;
                     (s.id, ok)
                 })
             }).collect();

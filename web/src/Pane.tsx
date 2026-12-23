@@ -1,4 +1,4 @@
-import { ArrowDown, ArrowUp, ChevronRight, CornerLeftUp, File, FileArchive, FileCode, FileImage, FileMusic, FileText, FileVideo, Folder, FolderPlus, HardDrive, Package, RefreshCw, Search, X, type LucideIcon } from "lucide-react";
+import { ArrowDown, ArrowUp, ChevronRight, CornerLeftUp, File, FileArchive, FileCode, FileImage, FileMusic, FileText, FileVideo, Folder, FolderPlus, HardDrive, Package, RefreshCw, Search, Star, X, type LucideIcon } from "lucide-react";
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode } from "react";
 import type { Entry } from "./api";
 import { fmtDate } from "./dialogs";
@@ -14,7 +14,7 @@ export type PaneHandle = { focus: () => void };
 
 type Props = {
   side: "local" | "remote"; title: ReactNode; path: string; entries: Entry[]; hidden?: Set<string>; loading: boolean; error: string | null; marks?: Map<string, Mark>;
-  drives?: string[]; dropping: boolean; onOpen: (path: string) => void; onRefresh: () => void; onFile: (e: Entry) => void; onUp: () => void; canUp: boolean;
+  drives?: string[]; favorites: string[]; onFavorite: (path: string) => void; dropping: boolean; onOpen: (path: string) => void; onRefresh: () => void; onFile: (e: Entry) => void; onUp: () => void; canUp: boolean;
   onNewFolder: () => void; onDelete: (e: Entry[]) => void; onRename: (e: Entry) => void; onSend: (e: Entry[]) => void; menu: (e: Entry[]) => MenuItem[]; onDrag: (e: Entry[], ev: PointerEvent) => void;
 };
 
@@ -33,6 +33,12 @@ function FileIcon({ e }: { e: Entry }) {
 const MARK: Record<Mark, { text: string; cls: string }> = {
   only: { text: "Solo acá", cls: "bg-ok" }, newer: { text: "Más nuevo que el del otro lado", cls: "bg-primary" }, older: { text: "Más viejo que el del otro lado", cls: "bg-warn" }, size: { text: "Tamaño distinto", cls: "bg-bad" },
 };
+
+/** Nombre corto de una carpeta: lo último de la ruta. */
+export const folderName = (path: string) => path.split(/[\\/]/).filter(Boolean).pop() ?? "/";
+const same = (a: string, b: string) => { const plain = (p: string) => p.replace(/(.)[\\/]+$/, "$1"); return a.includes("\\") ? plain(a).toLowerCase() === plain(b).toLowerCase() : plain(a) === plain(b); };
+/** Agrega o quita una carpeta de la lista. */
+export const toggleFolder = (list: string[], path: string) => (list.some(f => same(f, path)) ? list.filter(f => !same(f, path)) : [...list, path]);
 
 const crumbs = (path: string, local: boolean) => {
   const parts = path.split(local ? "\\" : "/").filter(Boolean);
@@ -150,6 +156,7 @@ export const Pane = forwardRef<PaneHandle, Props>(function Pane(props, ref) {
 
   const first = Math.max(0, Math.floor(view.top / ROW) - 6);
   const visible = rows.slice(first, first + Math.ceil(view.height / ROW) + 12);
+  const starred = props.favorites.some(f => same(f, path));
   const total = selected.reduce((n, e) => n + e.size, 0);
   const remote = side === "remote";
   const cols = cn("grid-cols-[minmax(0,1fr)_72px] @min-[400px]:grid-cols-[minmax(0,1fr)_78px_100px]", remote && "@min-[470px]:grid-cols-[minmax(0,1fr)_78px_100px_38px]");
@@ -178,6 +185,7 @@ export const Pane = forwardRef<PaneHandle, Props>(function Pane(props, ref) {
               className="h-7 w-full rounded-md border border-primary/60 bg-rail px-2 text-[12.5px] outline-none select-text" />
           </form>
         )}
+        <Button size="icon" variant="ghost" className={cn("size-7", starred && "text-warn hover:text-warn [&_svg]:fill-current")} title={starred ? "Quitar de carpetas favoritas" : "Agregar a carpetas favoritas"} aria-label="Carpeta favorita" aria-pressed={starred} disabled={!path} onClick={() => props.onFavorite(path)}><Star /></Button>
         <Button size="icon" variant="ghost" className="size-7" title="Buscar en esta carpeta (Ctrl+F)" aria-label="Buscar en esta carpeta" onClick={() => { setFiltering(!filtering); setFilter(""); }}><Search /></Button>
         <Button size="icon" variant="ghost" className="size-7" title="Carpeta nueva (F7)" aria-label="Carpeta nueva" onClick={props.onNewFolder}><FolderPlus /></Button>
         <Button size="icon" variant="ghost" className="size-7" title="Actualizar (F5)" aria-label="Actualizar" onClick={props.onRefresh}><RefreshCw className={cn(loading && "animate-spin")} /></Button>
@@ -186,6 +194,12 @@ export const Pane = forwardRef<PaneHandle, Props>(function Pane(props, ref) {
         <nav aria-label="Discos" className="no-bar flex shrink-0 gap-1 overflow-x-auto border-b px-2.5 py-1.5">{props.drives.map(d => (
           <button key={d} type="button" onClick={() => props.onOpen(d)} className={cn("flex shrink-0 items-center gap-1 rounded-md px-2 py-0.5 text-[12px] text-muted hover:bg-hover hover:text-fg", path.toUpperCase().startsWith(d) && "bg-raised text-fg")}><HardDrive className="size-3" />{d.slice(0, 2)}</button>
         ))}</nav>
+      )}
+      {props.favorites.length > 0 && (
+        <nav aria-label="Carpetas favoritas" className="flex max-h-17 shrink-0 flex-wrap gap-1 overflow-y-auto border-b px-2.5 py-1.5">
+          <Star className="mt-1 mr-0.5 size-3.5 shrink-0 fill-current text-warn" />
+          {props.favorites.map(f => <button key={f} type="button" title={f} onClick={() => props.onOpen(f)} className={cn("max-w-44 shrink-0 truncate rounded-md px-2 py-0.5 text-[12px] text-muted hover:bg-hover hover:text-fg", same(f, path) && "bg-raised text-fg")}>{folderName(f)}</button>)}
+        </nav>
       )}
       {filtering && (
         <div className="flex shrink-0 items-center gap-2 border-b px-3 py-1.5"><Search className="size-3.5 text-subtle" /><input autoFocus aria-label="Buscar en esta carpeta" placeholder="Buscar en esta carpeta" value={filter} onChange={e => setFilter(e.target.value)} onKeyDown={e => { if (e.key === "Escape") { setFiltering(false); setFilter(""); box.current?.focus(); } if (e.key === "Enter" || e.key === "ArrowDown") { e.preventDefault(); box.current?.focus(); } }} className="h-6 min-w-0 flex-1 bg-transparent text-[13px] outline-none select-text placeholder:text-subtle" />

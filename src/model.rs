@@ -101,7 +101,12 @@ pub struct Site {
     pub color: String,
     pub group: String,
     pub protocol: Protocol,
+    /// Dirección que escribiste, o la última IP conocida si se guardó por nombre.
     pub host: String,
+    /// Nombre del equipo en la red. Si está, se usa para encontrar su IP actual.
+    pub hostname: String,
+    /// Elegiste guardarlo por IP aunque tenga nombre.
+    pub keep_ip: bool,
     pub port: u16,
     pub user: String,
     /// password | ask | key | anonymous
@@ -122,6 +127,8 @@ pub struct Site {
     pub legacy: bool,
     pub notes: String,
     pub favorite: bool,
+    /// Carpetas favoritas del dispositivo.
+    pub folders: Vec<String>,
     pub last_used: i64,
     #[serde(skip)]
     pub temporary: bool,
@@ -137,7 +144,8 @@ impl Site {
         }
         v
     }
-    pub fn endpoint(&self) -> String { format!("{}:{}", self.host, self.port) }
+    /// Con qué se recuerda su identidad: el nombre no cambia aunque cambie la IP.
+    pub fn endpoint(&self) -> String { format!("{}:{}", if self.hostname.is_empty() { &self.host } else { &self.hostname }, self.port) }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -155,12 +163,14 @@ pub struct Settings {
     pub edit_auto_upload: bool,
     pub check_online: bool,
     pub local_dir: String,
+    /// Carpetas favoritas de esta PC.
+    pub folders: Vec<String>,
 }
 impl Default for Settings {
     fn default() -> Self {
         Self {
             theme: "auto".into(), max_transfers: 4, limit_down: 0, limit_up: 0, conflict: "ask".into(), show_hidden: true,
-            editor: String::new(), edit_auto_upload: true, check_online: true, local_dir: String::new(),
+            editor: String::new(), edit_auto_upload: true, check_online: true, local_dir: String::new(), folders: vec![],
         }
     }
 }

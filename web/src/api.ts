@@ -1,12 +1,12 @@
 export type Protocol = "auto" | "ftp" | "ftpes" | "ftps" | "sftp";
 export type Site = {
-  id: string; name: string; kind: string; image: string | null; color: string; group: string; protocol: Protocol; host: string; port: number; user: string;
+  id: string; name: string; kind: string; image: string | null; color: string; group: string; protocol: Protocol; host: string; hostname: string; keep_ip: boolean; port: number; user: string;
   auth: "password" | "ask" | "key" | "anonymous"; key_path: string; local_dir: string; remote_dir: string; max_transfers: number; single_connection: boolean;
-  active_mode: boolean; encoding: "auto" | "utf8" | "latin1"; legacy: boolean; notes: string; favorite: boolean; last_used: number; has_password: boolean; temporary?: boolean;
+  active_mode: boolean; encoding: "auto" | "utf8" | "latin1"; legacy: boolean; notes: string; favorite: boolean; folders: string[]; last_used: number; has_password: boolean; temporary?: boolean;
 };
 export type Settings = {
   theme: "auto" | "dark" | "light"; max_transfers: number; limit_down: number; limit_up: number; conflict: Policy; show_hidden: boolean; editor: string; edit_auto_upload: boolean;
-  check_online: boolean; local_dir: string;
+  check_online: boolean; local_dir: string; folders: string[];
 };
 export type Policy = "ask" | "overwrite" | "newer" | "resume" | "skip" | "rename";
 export type Entry = { name: string; dir: boolean; link: boolean; size: number; mtime: number | null; perm: string | null };
@@ -65,9 +65,12 @@ export const PROTOCOLS: Record<Protocol, { name: string; port: number; help: str
   sftp: { name: "SFTP", port: 22, help: "Por SSH, siempre cifrado. Para Linux, Raspberry, NAS y servidores." },
 };
 
+/** Cómo se muestra su dirección: por nombre si se guardó así. */
+export const hostOf = (s: Site) => s.hostname || s.host;
+
 export const blankSite = (over: Partial<Site> = {}): Site => ({
-  id: "", name: "", kind: "pc", image: null, color: "", group: "", protocol: "auto", host: "", port: 21, user: "", auth: "password", key_path: "", local_dir: "", remote_dir: "",
-  max_transfers: 2, single_connection: false, active_mode: false, encoding: "auto", legacy: false, notes: "", favorite: false, last_used: 0, has_password: false, ...over,
+  id: "", name: "", kind: "pc", image: null, color: "", group: "", protocol: "auto", host: "", hostname: "", keep_ip: false, port: 21, user: "", auth: "password", key_path: "", local_dir: "", remote_dir: "",
+  max_transfers: 2, single_connection: false, active_mode: false, encoding: "auto", legacy: false, notes: "", favorite: false, folders: [], last_used: 0, has_password: false, ...over,
 });
 
 /** `sftp://usuario:clave@equipo:puerto/carpeta`, `equipo:2121` o solo la dirección. */

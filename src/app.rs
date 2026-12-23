@@ -178,7 +178,7 @@ impl App {
         r
     }
 
-    pub async fn connect(self: &Arc<Self>, site: Site, password: Option<String>) -> Res<Value> {
+    pub async fn connect(self: &Arc<Self>, mut site: Site, password: Option<String>) -> Res<Value> {
         if site.host.trim().is_empty() { return Err("Falta la dirección del equipo.".into()); }
         let password = match password {
             Some(p) => p,
@@ -188,7 +188,14 @@ impl App {
                 None => String::new(),
             },
         };
+        let host = crate::names::locate(&site).await;
+        let moved = host != site.host;
+        if moved {
+            self.log(&site.id, 'i', &format!("{} cambió de dirección: ahora es {host}", site.hostname));
+            site.host = host.clone();
+        }
         let (mut client, home) = self.dial(&site, &password).await?;
+        if moved && !site.temporary { self.store.lock().unwrap().moved(&site.id, &host); }
         let mut path = if site.remote_dir.trim().is_empty() { home.clone() } else { site.remote_dir.clone() };
         let entries = match client.list(&path).await {
             Ok(e) => e,
@@ -201,7 +208,7 @@ impl App {
         self.drop_idle(&id);
         drop(old);
         self.changed.notify_one();
-        Ok(json!({ "path": path, "home": home, "entries": entries }))
+        Ok(json!({ "path": path, "home": home, "entries": entries, "host": host }))
     }
 
     fn drop_idle(&self, id: &str) {
@@ -812,6 +819,27 @@ mod live {
         assert!(op(Op::List { path: "/".into() }).await.is_err());
     }
 
+    /// Pasar de IP a nombre no vuelve a preguntar la identidad, y si la IP cambia la encuentra y la anota.
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore]
+    async fn by_name() {
+        let r = rig();
+        let mut s = site(2222, Protocol::Sftp);
+        s.temporary = false;
+        let save = |s: &Site| { let mut v = serde_json::to_value(s).unwrap(); v["password"] = "prueba".into(); json!({ "site": v }) };
+        crate::ipc::handle(r.app.clone(), "site_save", save(&s)).await.unwrap();
+        r.open(s.clone()).await;
+        r.app.disconnect(&s.id).await;
+        s.hostname = "localhost".into();
+        crate::ipc::handle(r.app.clone(), "site_save", save(&s)).await.unwrap();
+        crate::ipc::handle(r.app.clone(), "connect", json!({ "id": s.id })).await.unwrap();
+        r.app.disconnect(&s.id).await;
+        s.host = "127.0.0.9".into();
+        crate::ipc::handle(r.app.clone(), "site_save", save(&s)).await.unwrap();
+        let v = crate::ipc::handle(r.app.clone(), "connect", json!({ "id": s.id })).await.unwrap();
+        assert_eq!(v["host"], "127.0.0.1");
+        assert_eq!(r.app.store.lock().unwrap().site(&s.id).unwrap().host, "127.0.0.1");
+    }
     #[tokio::test(flavor = "multi_thread")] #[ignore] async fn ftp() { full(site(2121, Protocol::Auto)).await }
     #[tokio::test(flavor = "multi_thread")] #[ignore] async fn console_like() { full(Site { single_connection: true, ..site(2122, Protocol::Ftp) }).await }
     #[tokio::test(flavor = "multi_thread")] #[ignore] async fn ftpes() { full(site(2123, Protocol::Ftpes)).await }

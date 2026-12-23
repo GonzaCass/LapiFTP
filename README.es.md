@@ -9,6 +9,8 @@ Gestor de archivos por FTP, FTPS y SFTP para Windows, pensado para quien se cone
 ## Funciones
 
 - **Dispositivos guardados con su ícono**: 31 dibujos (PlayStation, Xbox, Nintendo, Steam Deck, PC, NAS, router y más), color propio o tu imagen. Se ordenan en grupos y favoritos, y muestran cuáles están encendidos en tu red.
+- **Carpetas favoritas**: marcalas con la estrella, en el dispositivo o en tu PC. Las de tus dispositivos también aparecen en el inicio y se abren con un clic.
+- **Guardado por nombre**: si agregás un equipo por IP, LapiFTP busca su nombre en la red y lo sigue encontrando aunque cambie la IP.
 - **Valores listos para cada equipo**: al elegir una consola se completan el protocolo, el puerto y la cantidad de transferencias habituales.
 - **Dos paneles**: tu PC de un lado y el dispositivo del otro. Arrastrá archivos entre ellos o desde el Explorador de Windows, compará carpetas y navegá en paralelo.
 - **Varios dispositivos a la vez**, y podés seguir navegando mientras transfiere.
@@ -26,12 +28,13 @@ Gestor de archivos por FTP, FTPS y SFTP para Windows, pensado para quien se cone
 - FTP simple no cifra nada, y es lo que usan la mayoría de las consolas. Usalo solo dentro de tu red.
 - Las contraseñas se guardan cifradas con tu cuenta de Windows (DPAPI).
 - La primera vez que te conectás a un equipo cifrado ves su huella, y LapiFTP avisa si después cambia.
+- No todos los equipos informan un nombre en la red, sobre todo las consolas. Esos se guardan por IP: para que no cambie, reservala en el router.
 - Algunos servidores no permiten continuar un archivo cortado. En ese caso empieza de nuevo.
 - Las transferencias de conexiones rápidas que no guardaste se pierden al cerrar.
 
 ## Descarga
 
-Bajá `LapiFTP-Setup-0.1.0.exe` desde [Releases](https://github.com/GonzaCass/LapiFTP/releases/latest). Se instala para tu usuario en `%LOCALAPPDATA%\Programs\LapiFTP`, sin permisos de administrador. También está el portable `LapiFTP-0.1.0-portable-windows-x64.exe`.
+Bajá `LapiFTP-Setup-0.2.0.exe` desde [Releases](https://github.com/GonzaCass/LapiFTP/releases/latest). Se instala para tu usuario en `%LOCALAPPDATA%\Programs\LapiFTP`, sin permisos de administrador. También está el portable `LapiFTP-0.2.0-portable-windows-x64.exe`.
 
 **Requisitos**: Windows 10 u 11 (x64) con WebView2, que viene con Windows 11 y con Edge.
 

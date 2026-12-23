@@ -70,6 +70,13 @@ impl Store {
             let _ = self.save();
         }
     }
+    /// Anota la IP nueva de un dispositivo guardado por nombre.
+    pub fn moved(&mut self, id: &str, host: &str) {
+        if let Some(s) = self.data.sites.iter_mut().find(|s| s.id == id) {
+            s.host = host.into();
+            let _ = self.save();
+        }
+    }
     pub fn settings(&self) -> &Settings { &self.data.settings }
     pub fn set_settings(&mut self, s: Settings) -> Result<(), String> { self.data.settings = s; self.save() }
     pub fn trusted(&self, endpoint: &str) -> Option<String> { self.data.trusted.get(endpoint).cloned() }

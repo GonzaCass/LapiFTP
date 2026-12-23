@@ -10,7 +10,7 @@ function store<T>(value: T) {
   };
 }
 
-export type Open = { site: Site; path: string; home: string; entries: Entry[] };
+export type Open = { site: Site; path: string; home: string; entries: Entry[]; /** Carpeta a la que hay que ir. */ go?: string };
 export type LogLine = { id: number; site: string; kind: string; text: string; at: Date };
 
 export const sites = store<Site[]>([]);
@@ -43,6 +43,12 @@ export async function saveSettings(change: Partial<Settings>) {
   const next = { ...settings.get()!, ...change };
   settings.set(next);
   await call("settings_save", { settings: next });
+}
+/** Guarda las carpetas favoritas de un dispositivo. En una conexión rápida quedan en memoria hasta que lo guardes. */
+export async function saveFolders(id: string, folders: string[]) {
+  const saved = sites.get().find(s => s.id === id);
+  open.set(v => v.map(o => (o.site.id === id ? { ...o, site: { ...o.site, folders } } : o)));
+  if (saved) sites.set((await call<{ sites: Site[] }>("site_save", { site: { ...saved, folders, password: null } })).sites);
 }
 export async function probe() { online.set(await call<Record<string, boolean>>("probe")); }
 export const siteName = (id: string) => open.get().find(o => o.site.id === id)?.site.name ?? sites.get().find(s => s.id === id)?.name ?? "";

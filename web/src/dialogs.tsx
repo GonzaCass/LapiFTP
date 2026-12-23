@@ -1,5 +1,5 @@
-import { FileDown, FileKey, FolderOpen, ImagePlus, KeyRound, ShieldAlert, ShieldCheck, TriangleAlert } from "lucide-react";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { FileDown, FileKey, FolderOpen, ImagePlus, KeyRound, LoaderCircle, ShieldAlert, ShieldCheck, TriangleAlert } from "lucide-react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { blankSite, call, Failure, PROTOCOLS, type Found, type Job, type Policy, type Protocol, type Settings, type Site, type Trust, type Update } from "./api";
 import { colorOf, DeviceIcon, KINDS } from "./devices";
 import { confirm, toast, toastError } from "./kit/feedback";
@@ -40,6 +40,26 @@ function SiteForm({ initial, onClose, onSaved }: { initial: Site; onClose: () =>
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [more, setMore] = useState(false);
+  const host = s.host.trim();
+  const isIp = /^(10|192\.168|172\.(1[6-9]|2\d|3[01])|169\.254)(\.\d{1,3}){2,3}$/.test(host) && host.split(".").length === 4;
+  /** Nombre del equipo que tiene esa IP. undefined: todavía se está buscando. */
+  const [name, setName] = useState<{ host: string; name: string | null | undefined }>({ host: initial.host, name: initial.hostname || undefined });
+  const search = useRef<{ host: string; result: Promise<string | null> } | null>(null);
+  const find = (ip: string) => {
+    if (search.current?.host !== ip) search.current = {
+      host: ip,
+      // Si no contesta porque está apagado, sigue valiendo el nombre que ya tenía.
+      result: call<string | null>("name_of", { host: ip }).catch(() => null).then(n => n ?? (ip === initial.host && initial.hostname ? initial.hostname : null)),
+    };
+    return search.current.result;
+  };
+  useEffect(() => {
+    if (!isIp) return;
+    let alive = true;
+    const timer = setTimeout(() => { find(host).then(n => { if (alive) setName({ host, name: n }); }); }, 450);
+    return () => { alive = false; clearTimeout(timer); };
+  }, [host, isIp]);
+  const found = name.host === host ? name.name : undefined;
   // Si ya tocaste el puerto o el protocolo, elegir otro dibujo no los pisa.
   const [touched, setTouched] = useState(!!initial.id || !!initial.host);
   const set = (change: Partial<Site>) => { setS(v => ({ ...v, ...change })); setError(""); };
@@ -58,7 +78,8 @@ function SiteForm({ initial, onClose, onSaved }: { initial: Site; onClose: () =>
     if (s.auth === "key" && !s.key_path) return setError("Elegí el archivo de la clave privada.");
     setBusy(true);
     try {
-      const r = await call<{ id: string; sites: Site[] }>("site_save", { site: { ...s, name: s.name.trim() || kind.name, password } });
+      const hostname = !isIp ? (host === initial.host ? s.hostname : "") : s.keep_ip ? "" : (await find(host)) ?? "";
+      const r = await call<{ id: string; sites: Site[] }>("site_save", { site: { ...s, hostname, name: s.name.trim() || kind.name, password } });
       sites.set(r.sites);
       onClose();
       onSaved(r.id, connect);
@@ -84,6 +105,15 @@ function SiteForm({ initial, onClose, onSaved }: { initial: Site; onClose: () =>
             <Field label="Dirección"><Input id="site-host" value={s.host} placeholder="192.168.0.10" spellCheck={false} onChange={e => set({ host: e.target.value })} /></Field>
             <Field label="Puerto"><Input id="site-port" inputMode="numeric" value={s.port || ""} onChange={e => { setTouched(true); set({ port: +e.target.value.replace(/\D/g, "").slice(0, 5) }); }} /></Field>
           </div>
+          {isIp && (
+            <div className="-mt-1 min-h-5 text-[12.5px] text-subtle" aria-live="polite">
+              {found === undefined ? <span className="flex items-center gap-1.5"><LoaderCircle className="size-3.5 animate-spin" />Buscando el nombre del equipo…</span>
+                : found ? (
+                  <label className="flex cursor-pointer items-start gap-2 text-fg"><input id="site-by-name" type="checkbox" checked={!s.keep_ip} onChange={e => set({ keep_ip: !e.target.checked })} className="mt-0.5 size-4 shrink-0 accent-primary" />
+                    <span>Guardar por nombre: <strong className="font-semibold">{found}</strong><span className="block text-subtle">Si el router le cambia la IP, LapiFTP lo encuentra igual.</span></span></label>
+                ) : "Este equipo no informa un nombre en la red, así que se guarda con la IP. Para que no cambie, podés reservarla en el router."}
+            </div>
+          )}
           {kind.hint && <p className="-mt-1.5 text-[12.5px] text-subtle">{kind.hint}</p>}
           <Field label="Cómo entrás">
             <Select id="site-auth" value={s.auth} onChange={e => { setTouched(true); set({ auth: e.target.value as Site["auth"] }); }}>
