@@ -1,0 +1,53 @@
+**English** | [Español](README.es.md)
+
+# LapiFTP
+
+FTP, FTPS and SFTP file manager for Windows, made for people who connect to many devices: consoles, PCs, NAS boxes, Raspberry Pis, servers and phones. Works on Windows 10 and 11.
+
+![LapiFTP](docs/screenshot.png)
+
+## Features
+
+- **Saved devices with their own icon**: 31 drawings (PlayStation, Xbox, Nintendo, Steam Deck, PC, NAS, router and more), a custom colour or your own picture. Sort them into groups and favourites, and see which ones are on in your network.
+- **Presets for each device**: picking a console fills in the usual protocol, port and number of simultaneous transfers.
+- **Two panes**: your PC on one side, the device on the other. Drag files between them or from Windows Explorer, compare folders and browse both sides in parallel.
+- **Several devices at once**, and you can keep browsing while files are transferring.
+- **Transfer queue** that you can pause, close and continue another day from where each file stopped. It retries dropped connections, limits speed and asks before replacing files.
+- **Direct editing**: open a file from the device and it is uploaded every time you save it.
+- **Imports your FileZilla connections**.
+- **Automatic updates**: checks GitHub Releases and installs the new version in one click.
+
+![Device](docs/device.png)
+
+![Add a device](docs/add.png)
+
+## Good to know
+
+- The interface is in Spanish.
+- Plain FTP encrypts nothing, and it is what most consoles use. Use it only inside your own network.
+- Passwords are stored encrypted with your Windows account (DPAPI).
+- The first time you connect to an encrypted device you see its fingerprint, and LapiFTP warns you if it changes later.
+- Some servers can't continue an interrupted file. In that case it starts over.
+- Transfers from quick connections you did not save are not kept when you close.
+
+## Download
+
+Download `LapiFTP-Setup-0.1.0.exe` from [Releases](https://github.com/GonzaCass/LapiFTP/releases/latest). It installs for your user in `%LOCALAPPDATA%\Programs\LapiFTP` without admin rights. A portable `LapiFTP-0.1.0-portable-windows-x64.exe` is also available.
+
+**Requirements**: Windows 10 or 11 (x64) with WebView2, which ships with Windows 11 and Edge.
+
+## Build from source
+
+You need Rust (`x86_64-pc-windows-msvc`), Node and [Inno Setup 6](https://jrsoftware.org/isinfo.php).
+
+```powershell
+./build.ps1
+```
+
+The portable executable and the installer are written to `dist/`. The interface is built with React and Tailwind from `web/`; its output is committed, so `cargo build --release` works without Node. `npm run dev` inside `web/` opens it in the browser with made-up data.
+
+`cargo test` runs the unit tests. `tests/servers.py` starts local FTP, FTPS and SFTP servers (it needs `pyftpdlib`, `pyopenssl` and `paramiko`) and `tests/probar.sh` runs the live tests against them.
+
+## License
+
+[MIT](LICENSE)

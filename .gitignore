@@ -1,0 +1,7 @@
+/target
+/dist
+/web/node_modules/
+*.WebView2/
+
+# Paquetes de terceros: no se redistribuyen con LapiFTP.
+/*.exe

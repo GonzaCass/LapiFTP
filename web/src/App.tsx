@@ -1,0 +1,165 @@
+import { Download, House, LoaderCircle, PanelLeftClose, PanelLeftOpen, Plus, Settings2, X } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { call, Failure, on, type Entry, type Site, type Update } from "./api";
+import { DeviceView, disconnect } from "./Device";
+import { DeviceIcon } from "./devices";
+import { ConflictDialog, ConnectHelp, ImportDialog, newSite, ResumeDialog, SettingsDialog, SiteDialog, UpdateDialog } from "./dialogs";
+import { Home } from "./Home";
+import { confirm, Feedback, toast, toastError } from "./kit/feedback";
+import { cn } from "./kit/lib";
+import { Button, Loading } from "./kit/ui";
+import { ResizeEdges, send, useWindowChrome, WindowControls } from "./kit/window";
+import { Logo } from "./Logo";
+import { boot, online, open, probe, queue, settings, sites, start, update } from "./state";
+import { Transfers } from "./Transfers";
+
+export function App() {
+  const maximized = useWindowChrome();
+  const ready = boot.use();
+  const conf = settings.use();
+  const list = sites.use();
+  const opened = open.use();
+  const lit = online.use();
+  const busyQueue = queue.use();
+  const [active, setActive] = useState<string | null>(null);
+  const [connecting, setConnecting] = useState<string | null>(null);
+  const [help, setHelp] = useState<{ site: Site; failure: Failure; password?: string } | null>(null);
+  const [editing, setEditing] = useState<Site | null>(null);
+  const [importing, setImporting] = useState(false);
+  const [adjusting, setAdjusting] = useState(false);
+  const [narrow, setNarrow] = useState(() => localStorage.getItem("lapiftp.narrow") === "1");
+  const attempt = useRef(0);
+  const [pending, setPending] = useState<Record<string, number> | null>(null);
+  const [offer, setOffer] = useState(false);
+  const fresh = update.use();
+  /** Dispositivos que faltan conectar para seguir la cola: van de a uno, porque pueden pedir contraseña. */
+  const todo = useRef<string[]>([]);
+
+  useEffect(() => {
+    start().then(() => { const p = boot.get()!.pending; if (Object.keys(p).length) setPending(p); }, toastError);
+    call<Update>("update_check").then(u => { if (u.available) update.set(u); }, () => {});
+  }, []);
+  useEffect(() => { if (fresh) setOffer(true); }, [fresh]);
+  useEffect(() => { localStorage.setItem("lapiftp.narrow", narrow ? "1" : "0"); }, [narrow]);
+  useEffect(() => { if (active && !opened.some(o => o.site.id === active)) setActive(null); }, [opened, active]);
+  useEffect(() => {
+    if (!conf) return;
+    const media = matchMedia("(prefers-color-scheme: light)");
+    const apply = () => { document.documentElement.dataset.theme = conf.theme === "auto" ? (media.matches ? "light" : "dark") : conf.theme; };
+    apply();
+    media.addEventListener("change", apply);
+    return () => media.removeEventListener("change", apply);
+  }, [conf?.theme]);
+  const count = list.length;
+  useEffect(() => {
+    if (!conf?.check_online || !count) { online.set({}); return; }
+    if (active) return;
+    const go = () => { if (!document.hidden) probe().catch(() => {}); };
+    go();
+    const timer = setInterval(go, 60000);
+    return () => clearInterval(timer);
+  }, [conf?.check_online, count, active]);
+  useEffect(() => {
+    const show = () => setImporting(true);
+    window.addEventListener("lapi-import", show);
+    const block = (e: Event) => { if (!(e.target as Element).closest("input, textarea, .select-text")) e.preventDefault(); };
+    const keys = (e: KeyboardEvent) => { if (e.key === "F5" || (e.ctrlKey && ["r", "p", "g"].includes(e.key.toLowerCase()))) e.preventDefault(); };
+    document.addEventListener("contextmenu", block);
+    window.addEventListener("keydown", keys);
+    const offs = [
+      on("closing", async () => { if (await confirm({ title: "Hay transferencias sin terminar", body: "Se guardan, y la próxima vez que abras LapiFTP podés seguirlas desde donde quedaron." + (open.get().some(o => o.site.temporary) ? " Las de conexiones rápidas que no guardaste se cancelan." : ""), ok: "Guardar y cerrar" })) send("quit"); }),
+      on<{ name: string; state: string; error?: string; local?: string }>("edited", e => {
+        if (e.state === "ok") toast(`${e.name}: cambios subidos.`);
+        else if (e.state === "kept") toast(`${e.name}: guardaste cambios, pero la subida automática está apagada en Ajustes.`);
+        else toast(`No se pudieron subir los cambios de ${e.name}: ${e.error} Tu copia está en ${e.local}`, "err");
+      }),
+    ];
+    return () => { window.removeEventListener("lapi-import", show); document.removeEventListener("contextmenu", block); window.removeEventListener("keydown", keys); offs.forEach(f => f()); };
+  }, []);
+
+  const connect = useCallback(async (site: Site, password?: string) => {
+    if (open.get().some(o => o.site.id === site.id)) { setActive(site.id); return; }
+    const mine = ++attempt.current;
+    setConnecting(site.id);
+    setHelp(null);
+    try {
+      const r = await call<{ path: string; home: string; entries: Entry[] }>("connect", { id: site.id, quick: site.temporary ? site : null, password: password ?? null });
+      if (mine !== attempt.current) { call("disconnect", { id: site.id }).catch(() => {}); return; }
+      open.set(v => [...v.filter(o => o.site.id !== site.id), { site, ...r }]);
+      sites.set(v => v.map(s => (s.id === site.id ? { ...s, last_used: Math.floor(Date.now() / 1000) } : s)));
+      setActive(site.id);
+    } catch (e) {
+      if (mine !== attempt.current) return;
+      const f = e as Failure;
+      if (f.kind === "trust" || (f.kind === "login" && site.auth !== "anonymous")) setHelp({ site, failure: f, password });
+      else toast(`${site.name}: ${f.message}`, "err");
+    } finally { if (mine === attempt.current) setConnecting(null); }
+  }, []);
+  const resume = useCallback(() => {
+    const id = todo.current[0];
+    const s = sites.get().find(x => x.id === id);
+    if (!id) return;
+    todo.current = todo.current.slice(1);
+    if (s && !open.get().some(o => o.site.id === id)) connect(s); else resume();
+  }, [connect]);
+  // Sigue con el próximo cuando el anterior terminó de conectarse o se descartó su pregunta.
+  useEffect(() => { if (!connecting && !help && todo.current.length) resume(); }, [connecting, help, resume]);
+  const store = (s: Site) => call<{ sites: Site[] }>("site_save", { site: { ...s, password: null } }).then(r => sites.set(r.sites), toastError);
+  const pick = (s: Site) => (opened.some(o => o.site.id === s.id) ? setActive(s.id) : connect(s));
+
+  if (!ready) return <div className="grid h-full place-items-center"><Loading>Abriendo…</Loading></div>;
+  const quick = opened.filter(o => o.site.temporary).map(o => o.site);
+  const side = [...opened.map(o => list.find(s => s.id === o.site.id) ?? o.site), ...list.filter(s => !opened.some(o => o.site.id === s.id)).sort((a, b) => +b.favorite - +a.favorite || b.last_used - a.last_used)];
+  const running = busyQueue.waiting + busyQueue.running;
+  const item = "flex w-full min-w-0 items-center gap-2.5 rounded-lg p-1.5 text-left text-[13px] transition-colors hover:bg-hover";
+  return (
+    <div className="flex h-full flex-col bg-bg">
+      <ResizeEdges maximized={maximized} />
+      <div data-drag className="flex h-10 shrink-0 items-center gap-2 pr-1.5 pl-3"><Logo className="size-5" /><span className="font-display text-[13.5px] font-semibold">LapiFTP</span><span className="flex-1" /><WindowControls maximized={maximized} /></div>
+      <div className="flex min-h-0 flex-1 gap-2.5 px-2.5 pb-2.5">
+        <nav aria-label="Dispositivos" className={cn("flex shrink-0 flex-col gap-1 rounded-xl border bg-rail p-2", narrow ? "w-15" : "w-56")}>
+          <button type="button" title="Inicio" aria-current={!active ? "page" : undefined} onClick={() => setActive(null)} className={cn(item, "h-9 px-2.5", !active && "bg-raised", narrow && "justify-center px-0")}><House className="size-4 shrink-0 text-muted" />{!narrow && "Inicio"}</button>
+          <div className="my-1 min-h-0 flex-1 overflow-x-hidden overflow-y-auto border-t pt-2">
+            {side.map(s => {
+              const connected = opened.some(o => o.site.id === s.id);
+              return (
+                <div key={s.id} className="group relative">
+                  <button type="button" title={narrow ? s.name : undefined} aria-current={active === s.id ? "page" : undefined} disabled={connecting !== null && !connected} onClick={() => pick(s)} className={cn(item, active === s.id && "bg-raised", connected && !narrow && "pr-8", narrow && "justify-center")}>
+                    <DeviceIcon site={s} size="sm" online={!connected && lit[s.id]} className={cn(!connected && "opacity-80")} />
+                    {!narrow && <span className="min-w-0 flex-1"><span className={cn("block truncate", connected && "font-medium")}>{s.name}</span><span className="block truncate text-[11.5px] text-subtle">{connecting === s.id ? "Conectando…" : connected ? "Conectado" : s.host}</span></span>}
+                    {!narrow && connecting === s.id && <LoaderCircle className="size-3.5 animate-spin text-muted" />}
+                  </button>
+                  {connected && !narrow && <button type="button" title="Desconectar" aria-label={`Desconectar ${s.name}`} onClick={() => disconnect(s.id)} className="absolute top-3 right-2 grid size-5.5 place-items-center rounded-md text-subtle opacity-0 group-focus-within:opacity-100 group-hover:opacity-100 hover:bg-line-strong hover:text-fg"><X className="size-3.5" /></button>}
+                </div>
+              );
+            })}
+          </div>
+          <button type="button" title="Agregar dispositivo" onClick={() => setEditing(newSite())} className={cn(item, "h-9 px-2.5 text-muted", narrow && "justify-center px-0")}><Plus className="size-4 shrink-0" />{!narrow && "Agregar"}</button>
+          {fresh && <button type="button" title={`Actualizar a ${fresh.version}`} onClick={() => setOffer(true)} className={cn(item, "h-9 bg-primary/18 px-2.5 font-medium text-accent hover:bg-primary/25", narrow && "justify-center px-0")}><Download className="size-4 shrink-0" />{!narrow && `Actualizar a ${fresh.version}`}</button>}
+          <div className={cn("flex gap-1", narrow && "flex-col")}>
+            <button type="button" title="Ajustes" onClick={() => setAdjusting(true)} className={cn(item, "h-9 flex-1 px-2.5 text-muted", narrow && "justify-center px-0")}><Settings2 className="size-4 shrink-0" />{!narrow && "Ajustes"}</button>
+            <Button size="icon" variant="ghost" className={cn("h-9", narrow && "w-full")} title={narrow ? "Agrandar la lista" : "Achicar la lista"} aria-label={narrow ? "Agrandar la lista" : "Achicar la lista"} onClick={() => setNarrow(!narrow)}>{narrow ? <PanelLeftOpen /> : <PanelLeftClose />}</Button>
+          </div>
+        </nav>
+        <main className="flex min-w-0 flex-1 flex-col gap-2.5">
+          <div className={cn("min-h-0 flex-1 overflow-y-auto", active && "hidden")}>
+            <Home connecting={connecting} onConnect={connect} onEdit={s => setEditing(s ?? newSite())} onImport={() => setImporting(true)} onFavorite={s => store({ ...s, favorite: !s.favorite })} onDuplicate={s => setEditing({ ...s, id: "", name: `${s.name} (copia)`, has_password: false })} />
+          </div>
+          {opened.map(o => <DeviceView key={o.site.id} data={o} active={active === o.site.id} />)}
+          {(active || running > 0 || busyQueue.ask > 0) && <Transfers site={active} />}
+        </main>
+      </div>
+      {quick.length > 0 && active && quick.some(s => s.id === active) && (
+        <div className="fixed right-6 bottom-24 z-30 flex items-center gap-3 rounded-xl border border-line-strong bg-raised px-3.5 py-2.5 text-[13px] shadow-xl">¿Guardás este dispositivo?<Button size="sm" variant="primary" onClick={() => { const s = quick.find(x => x.id === active)!; setEditing({ ...s, id: "", temporary: false, name: "" }); }}>Guardar</Button></div>
+      )}
+      <SiteDialog initial={editing} onClose={() => setEditing(null)} onSaved={(id, go) => { const s = sites.get().find(x => x.id === id); if (go && s) connect(s); else toast("Guardado."); }} />
+      <ConnectHelp site={help?.site ?? null} failure={help?.failure ?? null} onClose={() => setHelp(null)} onRetry={p => help && connect(help.site, p ?? help.password)} />
+      <ImportDialog open={importing} onClose={() => setImporting(false)} />
+      <SettingsDialog open={adjusting} onClose={() => setAdjusting(false)} />
+      <ResumeDialog pending={pending} onClose={() => setPending(null)} onResume={ids => { todo.current = ids; resume(); }} />
+      <UpdateDialog info={offer && !pending ? fresh : null} onClose={() => setOffer(false)} />
+      <ConflictDialog />
+      <Feedback className="bottom-14" />
+    </div>
+  );
+}

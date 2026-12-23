@@ -1,0 +1,107 @@
+"""Servidores de prueba locales: FTP (2121), FTP raro sin MLSD ni SIZE (2122), FTPS explícito (2123), FTPS implícito (2124) y SFTP (2222).
+Uso: python servers.py CARPETA   (usuario «lapi», contraseña «prueba»; necesita pyftpdlib, pyopenssl y paramiko)"""
+import os, socket, sys, threading, time
+import paramiko
+from pyftpdlib.authorizers import DummyAuthorizer
+from pyftpdlib.filesystems import AbstractedFS
+from pyftpdlib.handlers import FTPHandler, TLS_FTPHandler
+from pyftpdlib.servers import FTPServer
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
+import datetime
+
+root = os.path.abspath(sys.argv[1]); os.makedirs(root, exist_ok=True)
+key = rsa.generate_private_key(65537, 2048)
+name = x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME, "prueba")])
+now = datetime.datetime.now(datetime.timezone.utc)
+cert = x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(key.public_key()).serial_number(1).not_valid_before(now - datetime.timedelta(1)).not_valid_after(now + datetime.timedelta(30)).sign(key, hashes.SHA256())
+pem = os.path.join(os.path.dirname(root), "prueba.pem")
+with open(pem, "wb") as f:
+    f.write(key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.TraditionalOpenSSL, serialization.NoEncryption()) + cert.public_bytes(serialization.Encoding.PEM))
+
+class FS(AbstractedFS):
+    # El original cambia la carpeta actual de todo el proceso y los puertos se molestan entre sí.
+    def chdir(self, path): os.scandir(path).close(); self.cwd = self.fs2ftp(path)
+
+last = []  # todos comparten un solo bucle; el modo con hilos de pyftpdlib pierde respuestas
+def ftp(port, base, **attrs):
+    home = os.path.join(root, str(port)); os.makedirs(home, exist_ok=True)
+    auth = DummyAuthorizer(); auth.add_user("lapi", "prueba", home, perm="elradfmwMT"); auth.add_anonymous(home)
+    h = type(f"H{port}", (base,), {"authorizer": auth, "abstracted_fs": FS, "banner": "Servidor de prueba", "permit_foreign_addresses": False, **attrs})
+    last.append(FTPServer(("127.0.0.1", port), h))
+
+ftp(2121, FTPHandler)
+# Como una consola: sin FEAT, MLSD, SIZE, MDTM ni EPSV, y anuncia una IP equivocada en PASV.
+few = {k: v for k, v in FTPHandler.proto_cmds.items() if k not in ("FEAT", "MLSD", "MLST", "SIZE", "MDTM", "EPSV", "OPTS", "MFMT")}
+ftp(2122, FTPHandler, proto_cmds=few, masquerade_address="10.99.99.99")
+ftp(2123, TLS_FTPHandler, certfile=pem, tls_control_required=True, tls_data_required=True)
+# TLS implícito: un túnel delante de un FTP común.
+import asyncio, ssl
+ftp(2125, FTPHandler)
+ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER); ctx.load_cert_chain(pem)
+async def relay(r, w):
+    r2, w2 = await asyncio.open_connection("127.0.0.1", 2125)
+    async def pump(a, b):
+        try:
+            while d := await a.read(4096): b.write(d); await b.drain()
+        except OSError: pass
+        b.close()
+    await asyncio.gather(pump(r, w2), pump(r2, w))
+def tunnel():
+    async def go():
+        async with await asyncio.start_server(relay, "127.0.0.1", 2124, ssl=ctx) as srv: await srv.serve_forever()
+    asyncio.run(go())
+threading.Thread(target=tunnel, daemon=True).start()
+
+home = os.path.join(root, "2222"); os.makedirs(home, exist_ok=True)
+class Files(paramiko.SFTPServerInterface):
+    def p(self, path): return home + self.canonicalize(path).replace("/", os.sep)
+    def canonicalize(self, path): return os.path.normpath("/" + path).replace("\\", "/").replace("//", "/")
+    def guard(self, f):
+        try: return f()
+        except OSError as e: return paramiko.SFTPServer.convert_errno(e.errno)
+    def list_folder(self, path):
+        def go():
+            out = []
+            for n in os.listdir(self.p(path)):
+                a = paramiko.SFTPAttributes.from_stat(os.stat(os.path.join(self.p(path), n))); a.filename = n; out.append(a)
+            return out
+        return self.guard(go)
+    def stat(self, path): return self.guard(lambda: paramiko.SFTPAttributes.from_stat(os.stat(self.p(path))))
+    lstat = stat
+    def open(self, path, flags, attr):
+        def go():
+            fd = os.open(self.p(path), flags | os.O_BINARY, 0o666)
+            mode = "r+b" if flags & os.O_RDWR else ("wb" if flags & os.O_WRONLY else "rb")
+            f = os.fdopen(fd, mode if mode != "wb" else "wb"); h = paramiko.SFTPHandle(flags); h.readfile = f; h.writefile = f; return h
+        return self.guard(go)
+    def ok(self, f):
+        r = self.guard(f); return paramiko.SFTP_OK if r is None else r
+    def remove(self, p): return self.ok(lambda: os.remove(self.p(p)))
+    def rename(self, a, b): return self.ok(lambda: os.rename(self.p(a), self.p(b)))
+    def mkdir(self, p, a): return self.ok(lambda: os.mkdir(self.p(p)))
+    def rmdir(self, p): return self.ok(lambda: os.rmdir(self.p(p)))
+    def chattr(self, p, a): return self.ok(lambda: os.utime(self.p(p), (a.st_atime, a.st_mtime)) if a.st_mtime else None)
+class Auth(paramiko.ServerInterface):
+    def check_channel_request(self, kind, i): return paramiko.OPEN_SUCCEEDED
+    def get_allowed_auths(self, u): return "password,publickey"
+    def check_auth_password(self, u, p): return paramiko.AUTH_SUCCESSFUL if (u, p) == ("lapi", "prueba") else paramiko.AUTH_FAILED
+    def check_auth_publickey(self, u, k): return paramiko.AUTH_SUCCESSFUL if u == "lapi" and k.get_base64() == user_key.get_base64() else paramiko.AUTH_FAILED
+host = paramiko.RSAKey.generate(2048)
+raw = rsa.generate_private_key(65537, 2048)
+clave = os.path.join(os.path.dirname(root), "clave")
+with open(clave, "wb") as f: f.write(raw.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.OpenSSH, serialization.BestAvailableEncryption(b"frase")))
+user_key = paramiko.RSAKey.from_private_key_file(clave, password="frase")
+s = socket.socket(); s.bind(("127.0.0.1", 2222)); s.listen(50)
+def serve():
+    while True:
+        c, _ = s.accept()
+        def go(c=c):
+            try:
+                t = paramiko.Transport(c); t.add_server_key(host); t.set_subsystem_handler("sftp", paramiko.SFTPServer, Files); t.start_server(server=Auth())
+            except Exception as e: print("ssh", e)
+        threading.Thread(target=go, daemon=True).start()
+threading.Thread(target=serve, daemon=True).start()
+print("listo", flush=True)
+last[-1].serve_forever()

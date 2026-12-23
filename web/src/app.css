@@ -1,0 +1,12 @@
+@import "tailwindcss";
+@import "./kit/theme.css";
+@import "./kit/light.css";
+
+.device { fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linejoin: round; stroke-linecap: round; }
+.device .f { fill: color-mix(in oklab, currentColor 24%, transparent); }
+.device .s { fill: currentColor; stroke: none; }
+.device .h { fill: var(--color-bg); stroke: none; }
+.device .t { stroke-width: 1.8; opacity: .75; }
+.device .d { stroke-width: 2.6; stroke-dasharray: 0.1 4.4; }
+.no-bar { scrollbar-width: none; }
+.no-bar::-webkit-scrollbar { display: none; }

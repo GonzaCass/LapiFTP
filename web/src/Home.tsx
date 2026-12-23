@@ -1,0 +1,90 @@
+import { Copy, FileDown, LoaderCircle, Pencil, Plus, Search, Star, Trash2, Zap } from "lucide-react";
+import { useState } from "react";
+import { parseAddress, PROTOCOLS, type Site } from "./api";
+import { colorOf, DeviceIcon, KINDS } from "./devices";
+import { removeSite } from "./dialogs";
+import { cn } from "./kit/lib";
+import { Button, Input } from "./kit/ui";
+import { boot, online, open, sites } from "./state";
+
+const ago = (t: number) => {
+  if (!t) return "Todavía no te conectaste";
+  const d = Math.floor((Date.now() / 1000 - t) / 86400);
+  return d <= 0 ? "Usado hoy" : d === 1 ? "Usado ayer" : d < 30 ? `Usado hace ${d} días` : `Usado el ${new Date(t * 1000).toLocaleDateString("es-AR")}`;
+};
+
+type Props = { connecting: string | null; onConnect: (s: Site, password?: string) => void; onEdit: (s: Site | null) => void; onImport: () => void; onFavorite: (s: Site) => void; onDuplicate: (s: Site) => void };
+
+function Card({ s, connecting, onConnect, onEdit, onFavorite, onDuplicate }: Props & { s: Site }) {
+  const on = online.use()[s.id];
+  const connected = open.use().some(o => o.site.id === s.id);
+  const busy = connecting === s.id;
+  const tool = "grid size-7 place-items-center rounded-md text-muted hover:bg-hover hover:text-fg [&_svg]:size-3.5";
+  return (
+    <article className="group relative overflow-hidden rounded-2xl border bg-surface transition-colors focus-within:border-line-strong hover:border-line-strong" style={{ backgroundImage: `linear-gradient(150deg, color-mix(in oklab, ${colorOf(s)} 13%, transparent), transparent 55%)` }}>
+      <button type="button" disabled={!!connecting} onClick={() => onConnect(s)} className="flex w-full flex-col p-4 text-left outline-offset-[-3px]" aria-label={`Conectar a ${s.name}`}>
+        <DeviceIcon site={s} size="lg" />
+        <span className="mt-3 block w-full truncate font-display text-[15.5px] font-semibold">{s.name}</span>
+        <span className="mt-0.5 block w-full truncate text-[12.5px] text-muted">{PROTOCOLS[s.protocol].name}, {s.host}:{s.port}</span>
+        <span className="mt-3 flex h-5 items-center gap-1.5 text-[12.5px] text-muted">
+          {busy ? <><LoaderCircle className="size-3.5 animate-spin" />Conectando…</> : connected ? <><i className="size-2 rounded-full bg-primary" />Conectado</> : on ? <><i className="size-2 rounded-full bg-ok" />Encendido</> : on === false ? <><i className="size-2 rounded-full bg-line-strong" />No responde</> : ago(s.last_used)}
+        </span>
+      </button>
+      <div className="absolute top-3 right-3 flex gap-0.5">
+        <div className="flex gap-0.5 opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100">
+          <button type="button" className={tool} title="Editar" aria-label={`Editar ${s.name}`} onClick={() => onEdit(s)}><Pencil /></button>
+          <button type="button" className={tool} title="Duplicar" aria-label={`Duplicar ${s.name}`} onClick={() => onDuplicate(s)}><Copy /></button>
+          <button type="button" className={cn(tool, "hover:text-bad")} title="Borrar" aria-label={`Borrar ${s.name}`} onClick={() => removeSite(s).then(ok => ok && open.set(v => v.filter(o => o.site.id !== s.id)))}><Trash2 /></button>
+        </div>
+        <button type="button" className={cn(tool, !s.favorite && "opacity-0 group-focus-within:opacity-100 group-hover:opacity-100", s.favorite && "text-warn [&_svg]:fill-current")} title={s.favorite ? "Quitar de favoritos" : "Favorito"} aria-pressed={s.favorite} aria-label={`Favorito: ${s.name}`} onClick={() => onFavorite(s)}><Star /></button>
+      </div>
+    </article>
+  );
+}
+
+export function Home(props: Props) {
+  const all = sites.use();
+  const b = boot.use();
+  const [address, setAddress] = useState("");
+  const [bad, setBad] = useState(false);
+  const [filter, setFilter] = useState("");
+  const quick = () => {
+    const r = parseAddress(address);
+    if (!r) return setBad(true);
+    props.onConnect({ ...r.site, id: `rapida-${Date.now()}`, temporary: true }, r.password || (r.site.auth === "password" ? undefined : ""));
+  };
+  const text = filter.trim().toLowerCase();
+  const shown = all.filter(s => !text || `${s.name} ${s.host} ${s.group} ${KINDS[s.kind]?.name}`.toLowerCase().includes(text)).sort((a, b_) => +b_.favorite - +a.favorite || a.name.localeCompare(b_.name, "es"));
+  const groups = [...new Set(shown.map(s => s.group))].sort((a, b_) => +!a - +!b_ || a.localeCompare(b_, "es"));
+  return (
+    <div className="mx-auto w-full max-w-6xl px-3 pt-3 pb-8">
+      <header className="mb-5 flex flex-wrap items-end justify-between gap-4">
+        <div><h1 className="text-[24px] font-semibold">Tus dispositivos</h1><p className="mt-0.5 text-[13.5px] text-muted">Elegí uno para conectarte.</p></div>
+        <div className="flex gap-2">
+          {b?.filezilla && <Button icon={<FileDown />} onClick={props.onImport}>Importar de FileZilla</Button>}
+          <Button variant="primary" icon={<Plus />} onClick={() => props.onEdit(null)}>Agregar dispositivo</Button>
+        </div>
+      </header>
+      <div className="mb-6 flex flex-wrap gap-3">
+        <form className="flex min-w-80 flex-1 gap-2" onSubmit={e => { e.preventDefault(); quick(); }}>
+          <div className="relative min-w-0 flex-1"><Zap className="absolute top-2.5 left-3 size-4 text-subtle" /><Input id="quick" aria-label="Conexión rápida" aria-invalid={bad} className={cn("pl-9", bad && "border-bad/60")} placeholder="Conexión rápida: 192.168.0.10:2121 o sftp://pi@192.168.0.5" spellCheck={false} value={address} onChange={e => { setAddress(e.target.value); setBad(false); }} />
+            {bad && <p role="alert" className="mt-1.5 text-[12.5px] text-bad">Escribí una dirección como 192.168.0.10:2121 o sftp://usuario@equipo.</p>}</div>
+          <Button type="submit" disabled={!address.trim() || !!props.connecting}>Conectar</Button>
+        </form>
+        {all.length > 6 && <div className="relative w-56"><Search className="absolute top-2.5 left-3 size-4 text-subtle" /><Input id="filter" aria-label="Buscar dispositivo" className="pl-9" placeholder="Buscar" value={filter} onChange={e => setFilter(e.target.value)} /></div>}
+      </div>
+      {!all.length ? (
+        <div className="grid justify-items-center gap-4 rounded-2xl border border-dashed border-line-strong px-6 py-14 text-center">
+          <div className="flex gap-2.5">{["ps5", "switch", "pc", "raspberry", "nas", "phone"].map(k => <DeviceIcon key={k} site={{ kind: k, color: "", image: null }} size="lg" />)}</div>
+          <div><h2 className="text-[17px] font-semibold">Agregá tu primer dispositivo</h2><p className="mt-1 max-w-md text-[13.5px] text-muted">Consolas, PCs, NAS, servidores o el celular. Queda guardado con su ícono y la próxima vez te conectás con un clic.</p></div>
+          <Button variant="primary" icon={<Plus />} onClick={() => props.onEdit(null)}>Agregar dispositivo</Button>
+        </div>
+      ) : !shown.length ? <p className="py-10 text-center text-[13.5px] text-muted">Ningún dispositivo coincide con «{filter}».</p> : groups.map(g => (
+        <section key={g} className="mb-6">
+          {(g || groups.length > 1) && <h2 className="mb-2.5 text-[14px] font-semibold text-muted">{g || "Sin grupo"}</h2>}
+          <div className="grid grid-cols-[repeat(auto-fill,minmax(214px,1fr))] gap-3">{shown.filter(s => s.group === g).map(s => <Card key={s.id} s={s} {...props} />)}</div>
+        </section>
+      ))}
+    </div>
+  );
+}

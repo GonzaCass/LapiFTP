@@ -1,0 +1,234 @@
+import { ArrowDown, ArrowUp, ChevronRight, CornerLeftUp, File, FileArchive, FileCode, FileImage, FileMusic, FileText, FileVideo, Folder, FolderPlus, HardDrive, Package, RefreshCw, Search, X, type LucideIcon } from "lucide-react";
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode } from "react";
+import type { Entry } from "./api";
+import { fmtDate } from "./dialogs";
+import { cn, fmtBytes, plural } from "./kit/lib";
+import { Button, Loading } from "./kit/ui";
+import { settings } from "./state";
+
+const ROW = 30;
+type Sort = { key: "name" | "size" | "mtime" | "perm"; desc: boolean };
+export type Mark = "only" | "newer" | "older" | "size";
+export type MenuItem = { label: string; icon: ReactNode; run: () => void; danger?: boolean; key?: string } | "-";
+export type PaneHandle = { focus: () => void };
+
+type Props = {
+  side: "local" | "remote"; title: ReactNode; path: string; entries: Entry[]; hidden?: Set<string>; loading: boolean; error: string | null; marks?: Map<string, Mark>;
+  drives?: string[]; dropping: boolean; onOpen: (path: string) => void; onRefresh: () => void; onFile: (e: Entry) => void; onUp: () => void; canUp: boolean;
+  onNewFolder: () => void; onDelete: (e: Entry[]) => void; onRename: (e: Entry) => void; onSend: (e: Entry[]) => void; menu: (e: Entry[]) => MenuItem[]; onDrag: (e: Entry[], ev: PointerEvent) => void;
+};
+
+const EXT: [RegExp, LucideIcon, string][] = [
+  [/\.(png|jpe?g|gif|webp|bmp|svg|ico|heic|tiff?|dds|psd)$/i, FileImage, "text-[#c084fc]"], [/\.(mp4|mkv|avi|mov|webm|wmv|m4v|ts)$/i, FileVideo, "text-[#f472b6]"],
+  [/\.(mp3|flac|wav|ogg|m4a|aac|opus)$/i, FileMusic, "text-[#22d3ee]"], [/\.(zip|rar|7z|t?gz|tar|xz|bz2|zst)$/i, FileArchive, "text-[#fbbf24]"],
+  [/\.(pkg|iso|nsp|xci|nsz|exe|msi|apk|deb|rpm|cia|vpk|bin|img|wbfs|chd|elf)$/i, Package, "text-[#fb923c]"],
+  [/\.(jsx?|tsx?|py|rs|c|cpp|h|cs|java|php|html?|css|json|xml|ya?ml|toml|sh|bat|ps1|sql|lua|go)$/i, FileCode, "text-[#4ade80]"], [/\.(txt|md|pdf|docx?|rtf|log|cfg|conf|ini|csv|xlsx?)$/i, FileText, "text-[#60a5fa]"],
+];
+function FileIcon({ e }: { e: Entry }) {
+  if (e.dir) return <Folder className="size-4 shrink-0 fill-primary/25 text-accent" />;
+  const [, Icon, color] = EXT.find(([re]) => re.test(e.name)) ?? [null, File, "text-subtle"];
+  return <Icon className={cn("size-4 shrink-0", color)} />;
+}
+
+const MARK: Record<Mark, { text: string; cls: string }> = {
+  only: { text: "Solo acá", cls: "bg-ok" }, newer: { text: "Más nuevo que el del otro lado", cls: "bg-primary" }, older: { text: "Más viejo que el del otro lado", cls: "bg-warn" }, size: { text: "Tamaño distinto", cls: "bg-bad" },
+};
+
+const crumbs = (path: string, local: boolean) => {
+  const parts = path.split(local ? "\\" : "/").filter(Boolean);
+  const list = parts.map((name, i) => ({ name, path: local ? parts.slice(0, i + 1).join("\\") + (i === 0 ? "\\" : "") : "/" + parts.slice(0, i + 1).join("/") }));
+  return local ? list : [{ name: "/", path: "/" }, ...list];
+};
+
+export const Pane = forwardRef<PaneHandle, Props>(function Pane(props, ref) {
+  const { side, path, entries, loading, error, marks } = props;
+  const conf = settings.use();
+  const [sort, setSort] = useState<Sort>({ key: "name", desc: false });
+  const [picked, setPicked] = useState<Set<string>>(new Set());
+  const [cursor, setCursor] = useState<string | null>(null);
+  const anchor = useRef<string | null>(null);
+  const [filter, setFilter] = useState("");
+  const [filtering, setFiltering] = useState(false);
+  const [editing, setEditing] = useState<string | null>(null);
+  const [menu, setMenu] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null);
+  const [view, setView] = useState({ top: 0, height: 400 });
+  const box = useRef<HTMLDivElement>(null);
+  const trail = useRef<HTMLDivElement>(null);
+  useImperativeHandle(ref, () => ({ focus: () => box.current?.focus() }));
+
+  const rows = useMemo(() => {
+    const text = filter.trim().toLowerCase();
+    const list = entries.filter(e => (conf?.show_hidden || !(e.name.startsWith(".") || props.hidden?.has(e.name))) && (!text || e.name.toLowerCase().includes(text)));
+    const cmp = new Intl.Collator("es", { numeric: true, sensitivity: "base" });
+    const way = sort.desc ? -1 : 1;
+    return list.sort((a, b) => +b.dir - +a.dir || (sort.key === "name" ? 0 : sort.key === "perm" ? cmp.compare(a.perm ?? "", b.perm ?? "") : (a[sort.key] ?? 0) - (b[sort.key] ?? 0)) * way || cmp.compare(a.name, b.name) * (sort.key === "name" ? way : 1));
+  }, [entries, filter, sort, conf?.show_hidden, props.hidden]);
+  const selected = useMemo(() => rows.filter(e => picked.has(e.name)), [rows, picked]);
+
+  // Al cambiar de carpeta se empieza de cero; al refrescar se conserva la selección.
+  useEffect(() => { setPicked(new Set()); setCursor(null); setFilter(""); setFiltering(false); setEditing(null); if (box.current) box.current.scrollTop = 0; }, [path]);
+  useLayoutEffect(() => {
+    const el = box.current!;
+    const measure = () => setView({ top: el.scrollTop, height: el.clientHeight });
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    el.addEventListener("scroll", measure, { passive: true });
+    return () => { ro.disconnect(); el.removeEventListener("scroll", measure); };
+  }, []);
+  useEffect(() => { trail.current?.scrollTo(99999, 0); }, [path]);
+  useEffect(() => {
+    if (!menu) return;
+    const close = () => setMenu(null);
+    addEventListener("pointerdown", close); addEventListener("blur", close); addEventListener("resize", close);
+    return () => { removeEventListener("pointerdown", close); removeEventListener("blur", close); removeEventListener("resize", close); };
+  }, [menu]);
+
+  const range = useCallback((to: string) => {
+    const a = rows.findIndex(r => r.name === anchor.current);
+    const b = rows.findIndex(r => r.name === to);
+    return new Set(rows.slice(Math.min(Math.max(a, 0), b), Math.max(a, b) + 1).map(r => r.name));
+  }, [rows]);
+  const choose = (name: string, ev: { ctrlKey: boolean; shiftKey: boolean }) => {
+    setCursor(name);
+    if (ev.shiftKey && anchor.current) return setPicked(range(name));
+    anchor.current = name;
+    if (ev.ctrlKey) setPicked(p => { const n = new Set(p); if (!n.delete(name)) n.add(name); return n; });
+    else setPicked(new Set([name]));
+  };
+  const enter = (e: Entry) => (e.dir ? props.onOpen(side === "local" ? path.replace(/\\?$/, "\\") + e.name : path.replace(/\/?$/, "/") + e.name) : props.onFile(e));
+
+  const press = (e: Entry, ev: PointerEvent) => {
+    if (ev.button !== 0) return;
+    box.current?.focus();
+    const already = picked.has(e.name) && !ev.ctrlKey && !ev.shiftKey;
+    if (!already) choose(e.name, ev);
+    if (ev.ctrlKey || ev.shiftKey) return;
+    const items = already ? selected : [e];
+    const { clientX: x, clientY: y } = ev;
+    const move = (m: globalThis.PointerEvent) => { if (Math.hypot(m.clientX - x, m.clientY - y) > 6) { done(); props.onDrag(items, ev); } };
+    const up = () => { done(); if (already) choose(e.name, { ctrlKey: false, shiftKey: false }); };
+    const done = () => { removeEventListener("pointermove", move); removeEventListener("pointerup", up); };
+    addEventListener("pointermove", move); addEventListener("pointerup", up);
+  };
+  const context = (ev: MouseEvent, e?: Entry) => {
+    ev.preventDefault();
+    let list = selected;
+    if (e && !picked.has(e.name)) { choose(e.name, { ctrlKey: false, shiftKey: false }); list = [e]; }
+    if (!e) { setPicked(new Set()); list = []; }
+    const items = props.menu(list);
+    const height = items.reduce((h, i) => h + (i === "-" ? 9 : 32), 10);
+    setMenu({ x: Math.min(ev.clientX, innerWidth - 250), y: Math.max(8, Math.min(ev.clientY, innerHeight - height - 8)), items });
+  };
+  const key = (ev: KeyboardEvent) => {
+    if (ev.target !== box.current) return;
+    const i = rows.findIndex(r => r.name === cursor);
+    const go = (n: number) => {
+      const next = rows[Math.max(0, Math.min(rows.length - 1, n))];
+      if (!next) return;
+      choose(next.name, { ctrlKey: false, shiftKey: ev.shiftKey });
+      const at = rows.indexOf(next) * ROW;
+      const el = box.current!;
+      if (at < el.scrollTop) el.scrollTop = at; else if (at + ROW > el.scrollTop + el.clientHeight) el.scrollTop = at + ROW - el.clientHeight;
+    };
+    const page = Math.floor(view.height / ROW) - 1;
+    const keys: Record<string, () => void> = {
+      ArrowDown: () => go(i + 1), ArrowUp: () => go(i < 0 ? 0 : i - 1), PageDown: () => go(i + page), PageUp: () => go(i - page), Home: () => go(0), End: () => go(rows.length - 1),
+      Enter: () => { if (selected.length === 1) enter(selected[0]); else if (selected.length) props.onSend(selected); },
+      Backspace: () => props.canUp && props.onUp(), F5: props.onRefresh, Delete: () => selected.length && props.onDelete(selected),
+      F2: () => selected.length === 1 && props.onRename(selected[0]), F7: props.onNewFolder, Escape: () => { setPicked(new Set()); setFilter(""); setFiltering(false); },
+    };
+    if (ev.ctrlKey && ev.key.toLowerCase() === "a") { ev.preventDefault(); return setPicked(new Set(rows.map(r => r.name))); }
+    if (ev.ctrlKey && ev.key.toLowerCase() === "f") { ev.preventDefault(); return setFiltering(true); }
+    if (ev.ctrlKey && ev.key.toLowerCase() === "l") { ev.preventDefault(); return setEditing(path); }
+    if (keys[ev.key]) { ev.preventDefault(); return keys[ev.key](); }
+    if (ev.key.length === 1 && !ev.ctrlKey && !ev.altKey && ev.key !== " ") {
+      const from = rows.slice(i + 1).concat(rows.slice(0, i + 1));
+      const hit = from.find(r => r.name.toLowerCase().startsWith(ev.key.toLowerCase()));
+      if (hit) go(rows.indexOf(hit));
+    }
+  };
+
+  const first = Math.max(0, Math.floor(view.top / ROW) - 6);
+  const visible = rows.slice(first, first + Math.ceil(view.height / ROW) + 12);
+  const total = selected.reduce((n, e) => n + e.size, 0);
+  const remote = side === "remote";
+  const cols = cn("grid-cols-[minmax(0,1fr)_72px] @min-[400px]:grid-cols-[minmax(0,1fr)_78px_100px]", remote && "@min-[470px]:grid-cols-[minmax(0,1fr)_78px_100px_38px]");
+  const wide = "hidden @min-[400px]:block";
+  const widest = "hidden @min-[470px]:block";
+  const Head = ({ id, children, className }: { id: Sort["key"]; children: ReactNode; className?: string }) => (
+    <button type="button" onClick={() => setSort(s => ({ key: id, desc: s.key === id ? !s.desc : id === "size" || id === "mtime" }))} aria-label={`Ordenar por ${children}`} className={cn("flex items-center gap-1 truncate hover:text-fg", sort.key === id && "text-fg", className)}>
+      {children}{sort.key === id && (sort.desc ? <ArrowDown className="size-3" /> : <ArrowUp className="size-3" />)}
+    </button>
+  );
+
+  return (
+    <section data-pane={side} className={cn("@container relative flex min-w-0 flex-1 flex-col overflow-hidden rounded-xl border bg-surface", props.dropping && "border-primary ring-2 ring-primary/40")}>
+      <header className="flex h-11 shrink-0 items-center gap-1.5 border-b px-2.5">
+        <span className="flex min-w-0 shrink-0 items-center gap-2 pr-1 text-[13px] font-semibold">{props.title}</span>
+        <Button size="icon" variant="ghost" className="size-7" title="Subir un nivel (Retroceso)" aria-label="Subir un nivel" disabled={!props.canUp} onClick={props.onUp}><CornerLeftUp /></Button>
+        {editing === null ? (
+          <div ref={trail} className="no-bar flex h-7 min-w-0 flex-1 cursor-text items-center overflow-x-auto rounded-md bg-rail px-1.5 text-[12.5px]" onClick={e => e.target === e.currentTarget && setEditing(path)} title="Clic para escribir la carpeta (Ctrl+L)">
+            {crumbs(path, !remote).map((c, i, all) => (
+              <span key={c.path} className="flex shrink-0 items-center">{i > (remote ? 1 : 0) && <ChevronRight className="size-3 text-subtle" />}<button type="button" onClick={() => props.onOpen(c.path)} className={cn("rounded px-1 py-0.5 whitespace-pre hover:bg-hover", i === all.length - 1 ? "text-fg" : "text-muted")}>{c.name}</button></span>
+            ))}
+          </div>
+        ) : (
+          <form className="min-w-0 flex-1" onSubmit={e => { e.preventDefault(); props.onOpen(editing.trim() || path); setEditing(null); box.current?.focus(); }}>
+            <input autoFocus aria-label="Carpeta" value={editing} spellCheck={false} onFocus={e => e.target.select()} onChange={e => setEditing(e.target.value)} onBlur={() => setEditing(null)} onKeyDown={e => e.key === "Escape" && setEditing(null)}
+              className="h-7 w-full rounded-md border border-primary/60 bg-rail px-2 text-[12.5px] outline-none select-text" />
+          </form>
+        )}
+        <Button size="icon" variant="ghost" className="size-7" title="Buscar en esta carpeta (Ctrl+F)" aria-label="Buscar en esta carpeta" onClick={() => { setFiltering(!filtering); setFilter(""); }}><Search /></Button>
+        <Button size="icon" variant="ghost" className="size-7" title="Carpeta nueva (F7)" aria-label="Carpeta nueva" onClick={props.onNewFolder}><FolderPlus /></Button>
+        <Button size="icon" variant="ghost" className="size-7" title="Actualizar (F5)" aria-label="Actualizar" onClick={props.onRefresh}><RefreshCw className={cn(loading && "animate-spin")} /></Button>
+      </header>
+      {props.drives && props.drives.length > 1 && (
+        <nav aria-label="Discos" className="no-bar flex shrink-0 gap-1 overflow-x-auto border-b px-2.5 py-1.5">{props.drives.map(d => (
+          <button key={d} type="button" onClick={() => props.onOpen(d)} className={cn("flex shrink-0 items-center gap-1 rounded-md px-2 py-0.5 text-[12px] text-muted hover:bg-hover hover:text-fg", path.toUpperCase().startsWith(d) && "bg-raised text-fg")}><HardDrive className="size-3" />{d.slice(0, 2)}</button>
+        ))}</nav>
+      )}
+      {filtering && (
+        <div className="flex shrink-0 items-center gap-2 border-b px-3 py-1.5"><Search className="size-3.5 text-subtle" /><input autoFocus aria-label="Buscar en esta carpeta" placeholder="Buscar en esta carpeta" value={filter} onChange={e => setFilter(e.target.value)} onKeyDown={e => { if (e.key === "Escape") { setFiltering(false); setFilter(""); box.current?.focus(); } if (e.key === "Enter" || e.key === "ArrowDown") { e.preventDefault(); box.current?.focus(); } }} className="h-6 min-w-0 flex-1 bg-transparent text-[13px] outline-none select-text placeholder:text-subtle" />
+          <button type="button" aria-label="Cerrar búsqueda" onClick={() => { setFiltering(false); setFilter(""); }} className="text-subtle hover:text-fg"><X className="size-3.5" /></button></div>
+      )}
+      <div className={cn("grid h-7 shrink-0 items-center gap-2 border-b px-3 text-[12px] text-subtle", cols)}>
+        <Head id="name">Nombre</Head><Head id="size" className="justify-end">Tamaño</Head><Head id="mtime" className="hidden @min-[400px]:flex">Modificado</Head>{remote && <Head id="perm" className="hidden @min-[470px]:flex">Perm.</Head>}
+      </div>
+      <div ref={box} tabIndex={0} role="listbox" aria-multiselectable aria-label={remote ? "Archivos del dispositivo" : "Archivos de esta PC"} onKeyDown={key} onContextMenu={e => context(e)} onPointerDown={e => e.target === e.currentTarget && setPicked(new Set())}
+        className="relative min-h-0 flex-1 overflow-y-auto outline-none focus-visible:outline-none">
+        {error ? (
+          <div className="grid place-items-center gap-3 px-6 py-10 text-center"><p className="text-[13px] text-muted">{error}</p><Button size="sm" icon={<RefreshCw />} onClick={props.onRefresh}>Reintentar</Button></div>
+        ) : loading && !entries.length ? <Loading /> : !rows.length ? (
+          <p className="pointer-events-none px-6 py-10 text-center text-[13px] text-muted">{filter ? "Nada coincide con la búsqueda." : remote ? "Carpeta vacía. Arrastrá archivos acá para subirlos." : "Carpeta vacía."}</p>
+        ) : (
+          <div style={{ height: rows.length * ROW }} className="relative" onPointerDown={e => e.target === e.currentTarget && setPicked(new Set())}>
+            {visible.map((e, i) => {
+              const on = picked.has(e.name);
+              const mark = marks?.get(e.name);
+              return (
+                <div key={e.name} role="option" aria-selected={on} style={{ top: (first + i) * ROW, height: ROW }} onPointerDown={ev => press(e, ev)} onDoubleClick={() => enter(e)} onContextMenu={ev => { ev.stopPropagation(); context(ev, e); }}
+                  className={cn("absolute inset-x-1 grid items-center gap-2 rounded-md px-2 text-[13px]", cols, on ? "bg-primary/22" : "hover:bg-raised", cursor === e.name && "ring-1 ring-primary/50 ring-inset", loading && "opacity-60")}>
+                  <span className="flex min-w-0 items-center gap-2"><FileIcon e={e} /><span className="truncate whitespace-pre" title={e.name.length > 30 ? e.name : undefined}>{e.name}</span>{e.link && <span className="shrink-0 text-[11px] text-subtle">enlace</span>}{mark && <i title={MARK[mark].text} className={cn("size-2 shrink-0 rounded-full", MARK[mark].cls)} />}</span>
+                  <span className="text-right text-[12.5px] whitespace-nowrap text-muted tabular-nums">{e.dir ? "" : fmtBytes(e.size)}</span>
+                  <span className={cn("truncate text-[12.5px] text-muted tabular-nums", wide)}>{fmtDate(e.mtime)}</span>
+                  {remote && <span className={cn("text-[12px] text-subtle tabular-nums", widest)}>{e.perm}</span>}
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+      <footer className="flex h-7.5 shrink-0 items-center justify-between gap-2 border-t px-3 text-[12px] text-muted">
+        <span className="truncate">{selected.length ? `${plural(selected.length, "elegido", "elegidos")}${total ? `, ${fmtBytes(total)}` : ""}` : `${plural(rows.filter(r => r.dir).length, "carpeta", "carpetas")}, ${plural(rows.filter(r => !r.dir).length, "archivo", "archivos")}`}</span>
+        {selected.length > 0 && <button type="button" onClick={() => props.onSend(selected)} className="flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 font-medium text-accent hover:bg-hover">{remote ? <><ArrowDown className="size-3.5" />Bajar</> : <><ArrowUp className="size-3.5" />Subir</>}</button>}
+      </footer>
+      {menu && (
+        <div role="menu" style={{ left: menu.x, top: menu.y }} onPointerDown={e => e.stopPropagation()} className="fixed z-50 w-60 rounded-xl border border-line-strong bg-raised p-1 shadow-2xl">
+          {menu.items.map((m, i) => (m === "-" ? <hr key={i} className="my-1" /> : (
+            <button key={m.label} type="button" role="menuitem" onClick={() => { setMenu(null); m.run(); }} className={cn("flex h-8 w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-[13px] hover:bg-hover [&_svg]:size-4 [&_svg]:text-muted", m.danger && "text-bad [&_svg]:text-bad")}>{m.icon}<span className="flex-1">{m.label}</span>{m.key && <kbd className="font-sans text-[11.5px] text-subtle">{m.key}</kbd>}</button>
+          )))}
+        </div>
+      )}
+    </section>
+  );
+});
