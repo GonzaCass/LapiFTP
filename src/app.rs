@@ -42,6 +42,8 @@ pub struct App {
     down: Arc<Limiter>,
     up: Arc<Limiter>,
     emit: Emit,
+    /// Última medición pedida en cada panel: las anteriores se abandonan.
+    scans: Mutex<HashMap<String, u64>>,
 }
 
 #[derive(Default)]
@@ -95,7 +97,7 @@ impl App {
         let queue = saved.as_ref().map(|(p, _)| load_queue(p, &store)).unwrap_or_default();
         let app = Arc::new(Self {
             store: Mutex::new(store), sessions: Default::default(), idle: Default::default(), turns: Default::default(), queue: Mutex::new(queue), saved, writing: Default::default(),
-            changed: Notify::new(), dirty: AtomicBool::new(true), down: Default::default(), up: Default::default(), emit,
+            changed: Notify::new(), dirty: AtomicBool::new(true), down: Default::default(), up: Default::default(), emit, scans: Default::default(),
         });
         app.apply_limits();
         app
@@ -283,6 +285,84 @@ impl App {
             Lease::Own(_) => {}
             Lease::Shared(mut g) => if !g.as_ref().is_some_and(|c| c.usable()) { *g = None },
         }
+    }
+
+    // ---- Espacio y tamaños ----
+
+    pub async fn space(self: &Arc<Self>, id: &str, path: &str) -> Res<Option<Space>> {
+        let s = self.session(id)?;
+        let mut g = s.client.clone().lock_owned().await;
+        self.reopen(&s, &mut g).await?;
+        let r = g.as_mut().unwrap().space(path).await;
+        if let Err(Fail::Lost(_)) = r { *g = None; }
+        r
+    }
+
+    /// Una carpeta por vez y soltando la conexión entre una y otra: navegar siempre pasa primero.
+    async fn peek(self: &Arc<Self>, id: &str, path: &str) -> Res<Vec<Entry>> {
+        let mut again = true;
+        loop {
+            let s = self.session(id)?;
+            let mut g = s.client.clone().lock_owned().await;
+            self.reopen(&s, &mut g).await?;
+            let r = g.as_mut().unwrap().peek(path).await;
+            if let Err(Fail::Lost(_)) = r {
+                *g = None;
+                if std::mem::take(&mut again) { continue; }
+            }
+            return r;
+        }
+    }
+
+    /// Mide lo que ocupa cada carpeta de `path` y lo va avisando. Un pedido nuevo en el mismo panel abandona el anterior.
+    pub async fn sizes(self: &Arc<Self>, id: &str, local: bool, path: &str, names: Vec<String>, scan: u64) -> Res<()> {
+        let key = format!("{}{id}", if local { "l:" } else { "r:" });
+        self.scans.lock().unwrap().insert(key.clone(), scan);
+        if names.is_empty() { return Ok(()); }
+        let mut out = Report { app: self.clone(), key, id: id.into(), local, scan, sizes: Default::default(), at: Instant::now() };
+        if local {
+            let path = PathBuf::from(path);
+            return tokio::task::spawn_blocking(move || {
+                for name in names {
+                    let (mut size, mut partial, mut dirs) = (0, false, vec![path.join(&name)]);
+                    while let Some(dir) = dirs.pop() {
+                        if !out.wanted() { return Ok(()); }
+                        let Ok(list) = std::fs::read_dir(dir) else { partial = true; continue };
+                        for e in list {
+                            let Ok((e, m)) = e.and_then(|e| { let m = e.metadata()?; Ok((e, m)) }) else { partial = true; continue };
+                            // Los enlaces no se siguen: lo que hay detrás está en otro lado.
+                            if m.file_type().is_symlink() { continue; }
+                            if m.is_dir() { dirs.push(e.path()) } else { size += m.len() }
+                        }
+                        out.put(&name, size, false, partial);
+                    }
+                    out.put(&name, size, true, partial);
+                }
+                out.send();
+                Ok(())
+            }).await.map_err(|_| Fail::Msg("Falló la operación.".into()))?;
+        }
+        for name in names {
+            let (mut size, mut partial, mut seen, mut dirs) = (0u64, false, 0, vec![(join(path, &name), 0)]);
+            while let Some((dir, depth)) = dirs.pop() {
+                if !out.wanted() { return Ok(()); }
+                match self.peek(id, &dir).await {
+                    Ok(list) => for e in list {
+                        if e.link { continue; }
+                        if !e.dir { size = size.saturating_add(e.size); }
+                        // Hay servidores que muestran un enlace como carpeta común y podría dar vueltas para siempre.
+                        else if depth < 40 && seen < 200_000 { seen += 1; dirs.push((join(&dir, &e.name), depth + 1)); }
+                        else { partial = true; }
+                    },
+                    Err(Fail::Msg(_)) => partial = true,
+                    Err(e) => return Err(e),
+                }
+                out.put(&name, size, false, partial);
+            }
+            out.put(&name, size, true, partial);
+        }
+        out.send();
+        Ok(())
     }
 
     // ---- Cola ----
@@ -655,6 +735,20 @@ fn same_time(a: Option<i64>, b: Option<i64>) -> bool {
     d <= 26 * 3600 && (d % 900 <= 60 || d % 900 >= 840)
 }
 
+/// Junta los avances de una medición para no mandar miles de avisos.
+struct Report { app: Arc<App>, key: String, id: String, local: bool, scan: u64, sizes: serde_json::Map<String, Value>, at: Instant }
+impl Report {
+    fn wanted(&self) -> bool { self.app.scans.lock().unwrap().get(&self.key) == Some(&self.scan) && self.app.session(&self.id).is_ok() }
+    fn put(&mut self, name: &str, size: u64, done: bool, partial: bool) {
+        self.sizes.insert(name.into(), json!({ "size": size, "done": done, "partial": partial }));
+        if self.at.elapsed() > Duration::from_millis(250) { self.send(); }
+    }
+    fn send(&mut self) {
+        self.at = Instant::now();
+        (self.app.emit)("sizes", json!({ "site": self.id, "local": self.local, "scan": self.scan, "sizes": std::mem::take(&mut self.sizes) }));
+    }
+}
+
 fn new_job(site: &str, up: bool, dir: bool, name: String, local: PathBuf, remote: String, size: u64, mtime: Option<i64>, policy: &str) -> Job {
     Job {
         id: 0, site: site.into(), up, dir, name, local, remote, size, mtime, done: Default::default(), state: State::Waiting, error: None,
@@ -840,6 +934,42 @@ mod live {
         assert_eq!(v["host"], "127.0.0.1");
         assert_eq!(r.app.store.lock().unwrap().site(&s.id).unwrap().host, "127.0.0.1");
     }
+    /// Mide carpetas, abandona lo que ya no hace falta y pregunta el espacio.
+    async fn measures(s: Site, free: Option<Space>) {
+        let r = rig();
+        let id = s.id.clone();
+        let home = r.root.join(s.port.to_string()).join("medir");
+        let _ = std::fs::remove_dir_all(&home);
+        std::fs::create_dir_all(home.join("a/b/ñ c")).unwrap();
+        std::fs::create_dir_all(home.join("vacía")).unwrap();
+        std::fs::write(home.join("a/1"), vec![0; 1000]).unwrap();
+        std::fs::write(home.join("a/b/2"), vec![0; 70_000]).unwrap();
+        std::fs::write(home.join("a/b/ñ c/3"), vec![0; 5]).unwrap();
+        r.open(s).await;
+        let seen: Arc<Mutex<Vec<Value>>> = Default::default();
+        let got = seen.clone();
+        // El motor de la prueba no guarda los avisos: se mira con otro que comparte la sesión.
+        let app = App::new(Store::load(r.tmp.path().join("otro")), Arc::new(move |n, v| if n == "sizes" { got.lock().unwrap().push(v) }));
+        app.sessions.lock().unwrap().extend(r.app.sessions.lock().unwrap().iter().map(|(k, v)| (k.clone(), v.clone())));
+        let names = || vec!["a".to_string(), "vacía".into(), "no está".into()];
+        let ends = |seen: &Mutex<Vec<Value>>| { let mut all = serde_json::Map::new(); for v in seen.lock().unwrap().drain(..) { all.extend(v["sizes"].as_object().unwrap().clone()); } Value::Object(all) };
+        let want = json!({ "a": { "size": 71_005, "done": true, "partial": false }, "vacía": { "size": 0, "done": true, "partial": false }, "no está": { "size": 0, "done": true, "partial": true } });
+        app.sizes(&id, false, "/medir", names(), 1).await.unwrap();
+        assert_eq!(ends(&seen), want);
+        app.sizes(&id, true, &home.to_string_lossy(), names(), 1).await.unwrap();
+        assert_eq!(ends(&seen), want);
+        // Un pedido vacío abandona el que está en marcha.
+        let (one, two) = tokio::join!(app.sizes(&id, false, "/medir", names(), 2), app.sizes(&id, false, "/medir", vec![], 3));
+        (one.unwrap(), two.unwrap());
+        assert_eq!(ends(&seen), json!({}));
+        assert_eq!(app.space(&id, "/medir").await.unwrap(), free);
+        assert!(crate::local::space("C:\\").is_some_and(|s| s.free > 0 && s.total.unwrap() > s.free));
+        let _ = std::fs::remove_dir_all(&home);
+    }
+    #[tokio::test(flavor = "multi_thread")] #[ignore] async fn measure_ftp() { measures(site(2121, Protocol::Ftp), Some(Space { free: 123_456_789, total: None })).await }
+    #[tokio::test(flavor = "multi_thread")] #[ignore] async fn measure_console() { measures(Site { single_connection: true, ..site(2122, Protocol::Ftp) }, None).await }
+    #[tokio::test(flavor = "multi_thread")] #[ignore] async fn measure_ps3() { measures(site(2126, Protocol::Ftp), Some(Space { free: 129_385_889_792, total: None })).await }
+    #[tokio::test(flavor = "multi_thread")] #[ignore] async fn measure_sftp() { measures(site(2222, Protocol::Sftp), Some(Space { free: 4096 * 250, total: Some(4096 * 1000) })).await }
     #[tokio::test(flavor = "multi_thread")] #[ignore] async fn ftp() { full(site(2121, Protocol::Auto)).await }
     #[tokio::test(flavor = "multi_thread")] #[ignore] async fn console_like() { full(Site { single_connection: true, ..site(2122, Protocol::Ftp) }).await }
     #[tokio::test(flavor = "multi_thread")] #[ignore] async fn ftpes() { full(site(2123, Protocol::Ftpes)).await }

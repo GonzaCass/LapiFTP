@@ -40,6 +40,15 @@ impl Client {
     pub async fn download(&mut self, p: &str, at: u64, f: &mut File, m: &Meter) -> Res<()> { on!(self, c => c.download(p, at, f, m).await) }
     pub async fn upload(&mut self, p: &str, at: u64, f: &mut File, m: &Meter) -> Res<()> { on!(self, c => c.upload(p, at, f, m).await) }
     pub async fn set_mtime(&mut self, p: &str, t: i64) { if let Client::Sftp(c) = self { c.set_mtime(p, t).await } }
+    /// Espacio del disco donde está la carpeta, si el equipo lo informa.
+    pub async fn space(&mut self, p: &str) -> Res<Option<Space>> { on!(self, c => c.space(p).await) }
+    /// Lista sin anotar los comandos en el registro: medir una carpeta son miles.
+    pub async fn peek(&mut self, p: &str) -> Res<Vec<Entry>> {
+        if let Client::Ftp(c) = self { c.quiet = true; }
+        let r = self.list(p).await;
+        if let Client::Ftp(c) = self { c.quiet = false; }
+        r
+    }
     pub async fn quit(self) { on!(self, c => c.quit().await) }
 
     /// Crea la carpeta si falta. Un error se ignora solo si la carpeta ya está.

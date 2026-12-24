@@ -163,6 +163,8 @@ pub struct Settings {
     pub edit_auto_upload: bool,
     pub check_online: bool,
     pub local_dir: String,
+    /// Calcular solo cuánto ocupa cada carpeta a la vista.
+    pub folder_sizes: bool,
     /// Carpetas favoritas de esta PC.
     pub folders: Vec<String>,
 }
@@ -170,7 +172,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             theme: "auto".into(), max_transfers: 4, limit_down: 0, limit_up: 0, conflict: "ask".into(), show_hidden: true,
-            editor: String::new(), edit_auto_upload: true, check_online: true, local_dir: String::new(), folders: vec![],
+            editor: String::new(), edit_auto_upload: true, check_online: true, local_dir: String::new(), folder_sizes: true, folders: vec![],
         }
     }
 }
@@ -188,6 +190,10 @@ pub struct Entry {
     #[serde(default)]
     pub perm: Option<String>,
 }
+
+/// Espacio de un disco. Hay equipos que solo dicen cuánto queda libre.
+#[derive(Debug, Clone, Copy, Serialize, PartialEq)]
+pub struct Space { pub free: u64, pub total: Option<u64> }
 
 /// Une una carpeta remota y un nombre.
 pub fn join(dir: &str, name: &str) -> String {

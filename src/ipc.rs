@@ -125,6 +125,11 @@ pub async fn handle(app: Arc<App>, cmd: &str, a: Value) -> Res<Value> {
             block(move || { let (entries, hidden) = local::list(&path)?; Ok(json!({ "entries": entries, "hidden": hidden, "parent": local::parent(&path) })) }).await?
         }
         "drives" => json!(local::drives()),
+        "space" => {
+            let path: String = arg(&a, "path")?;
+            if arg(&a, "local")? { block(move || Ok(json!(local::space(&path)))).await? } else { json!(app.space(&arg::<String>(&a, "id")?, &path).await?) }
+        }
+        "sizes" => { app.sizes(&arg::<String>(&a, "id")?, arg(&a, "local")?, &arg::<String>(&a, "path")?, arg(&a, "names")?, arg(&a, "scan")?).await?; Value::Null }
         "mkdir" => { local::mkdir(&arg::<String>(&a, "dir")?, &arg::<String>(&a, "name")?)?; Value::Null }
         "rename" => { local::rename(&arg::<String>(&a, "path")?, &arg::<String>(&a, "name")?)?; Value::Null }
         "trash" => { let p: Vec<String> = arg(&a, "paths")?; block(move || local::trash(&p)).await?; Value::Null }

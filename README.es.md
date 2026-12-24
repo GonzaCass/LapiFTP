@@ -10,6 +10,7 @@ Gestor de archivos por FTP, FTPS y SFTP para Windows, pensado para quien se cone
 
 - **Dispositivos guardados con su ícono**: 31 dibujos (PlayStation, Xbox, Nintendo, Steam Deck, PC, NAS, router y más), color propio o tu imagen. Se ordenan en grupos y favoritos, y muestran cuáles están encendidos en tu red.
 - **Carpetas favoritas**: marcalas con la estrella, en el dispositivo o en tu PC. Las de tus dispositivos también aparecen en el inicio y se abren con un clic.
+- **Cuánto ocupa todo**: el tamaño de cada archivo y también de cada carpeta, y el espacio libre del disco de cada lado. En SFTP se ve libre y total; en FTP depende de que el servidor lo informe.
 - **Guardado por nombre**: si agregás un equipo por IP, LapiFTP busca su nombre en la red y lo sigue encontrando aunque cambie la IP.
 - **Valores listos para cada equipo**: al elegir una consola se completan el protocolo, el puerto y la cantidad de transferencias habituales.
 - **Dos paneles**: tu PC de un lado y el dispositivo del otro. Arrastrá archivos entre ellos o desde el Explorador de Windows, compará carpetas y navegá en paralelo. Los botones del costado del mouse van atrás y adelante en el panel que está debajo del puntero.
@@ -34,7 +35,7 @@ Gestor de archivos por FTP, FTPS y SFTP para Windows, pensado para quien se cone
 
 ## Descarga
 
-Bajá `LapiFTP-Setup-0.3.0.exe` desde [Releases](https://github.com/GonzaCass/LapiFTP/releases/latest). Se instala para tu usuario en `%LOCALAPPDATA%\Programs\LapiFTP`, sin permisos de administrador. También está el portable `LapiFTP-0.3.0-portable-windows-x64.exe`.
+Bajá `LapiFTP-Setup-0.4.0.exe` desde [Releases](https://github.com/GonzaCass/LapiFTP/releases/latest). Se instala para tu usuario en `%LOCALAPPDATA%\Programs\LapiFTP`, sin permisos de administrador. También está el portable `LapiFTP-0.4.0-portable-windows-x64.exe`.
 
 **Requisitos**: Windows 10 u 11 (x64) con WebView2, que viene con Windows 11 y con Edge.
 

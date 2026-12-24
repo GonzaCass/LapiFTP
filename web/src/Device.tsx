@@ -1,4 +1,4 @@
-import { ArrowDown, ArrowUp, Copy, FilePen, FolderInput, FolderOpen, FolderPlus, GitCompareArrows, Laptop, Link2, LockKeyhole, Pencil, RefreshCw, Star, SquareArrowOutUpRight, Trash2, Unplug } from "lucide-react";
+import { ArrowDown, ArrowUp, Copy, FilePen, FolderInput, FolderOpen, FolderPlus, GitCompareArrows, Laptop, Link2, LockKeyhole, Pencil, Scale, RefreshCw, Star, SquareArrowOutUpRight, Trash2, Unplug } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent } from "react";
 import { call, hostOf, on, PROTOCOLS, type Entry } from "./api";
 import { DeviceIcon } from "./devices";
@@ -7,6 +7,7 @@ import { confirm, toast, toastError } from "./kit/feedback";
 import { cn, plural } from "./kit/lib";
 import { Button } from "./kit/ui";
 import { Pane, toggleFolder, type Mark, type MenuItem, type Way } from "./Pane";
+import { useSizes } from "./sizes";
 import { boot, open, saveFolders, saveSettings, settings, sites, type Open } from "./state";
 
 type Side = { path: string; entries: Entry[]; hidden?: Set<string>; loading: boolean; error: string | null; way?: Way };
@@ -92,6 +93,12 @@ export function DeviceView({ data, active }: { data: Open; active: boolean }) {
     }
   }, [id]);
 
+  const auto = settings.use()?.folder_sizes ?? true;
+  const mine = useSizes(id, true, local.path, local.entries, auto);
+  const theirs = useSizes(id, false, remote.path, remote.entries, auto);
+  const { changed: localChanged } = mine;
+  const { changed: remoteChanged } = theirs;
+
   useEffect(() => {
     const home = boot.get()!.home;
     const wanted = site.local_dir || localStorage.getItem(memory(id)) || settings.get()?.local_dir || home;
@@ -104,6 +111,7 @@ export function DeviceView({ data, active }: { data: Open; active: boolean }) {
     const need = { local: false, remote: false };
     const off = on<{ site: string; up: boolean; local?: string; remote: string }>("transferred", t => {
       if (t.site !== id) return;
+      if (t.up) remoteChanged(t.remote, false, 3000); else if (t.local) localChanged(t.local, false, 3000);
       const under = (dir: string, base: string, sep: string) => dir === base || dir.startsWith(base.endsWith(sep) ? base : base + sep);
       if (t.up && under(t.remote, now.current.remote, "/")) need.remote = true;
       if (!t.up && t.local && under(t.local, now.current.local, "\\")) need.local = true;
@@ -115,7 +123,7 @@ export function DeviceView({ data, active }: { data: Open; active: boolean }) {
       }, 900);
     });
     return () => { off(); clearTimeout(timer); };
-  }, [id, openLocal, openRemote]);
+  }, [id, openLocal, openRemote, localChanged, remoteChanged]);
 
   const navigate = (side: "local" | "remote", path: string) => {
     const before = now.current[side];
@@ -219,6 +227,13 @@ export function DeviceView({ data, active }: { data: Open; active: boolean }) {
   const run = (op: Record<string, unknown>) => call("remote", { id, op });
   const refreshRemote = () => openRemote(now.current.remote);
   const refreshLocal = () => openLocal(now.current.local);
+  const reloadRemote = () => { remoteChanged(now.current.remote, true); refreshRemote(); };
+  const reloadLocal = () => { localChanged(now.current.local, true); refreshLocal(); };
+  /** Clic derecho en carpetas: medirlas de nuevo, o por primera vez si el cálculo automático está apagado. */
+  const weigh = (list: Entry[], side: typeof mine): MenuItem[] => {
+    const names = list.filter(e => e.dir && !e.link).map(e => e.name);
+    return names.length ? [{ label: "Calcular cuánto ocupa", icon: <Scale />, run: () => side.measure(names) }] : [];
+  };
   const newFolder = (side: "local" | "remote") => setPrompt({
     title: "Carpeta nueva", label: "Nombre", value: "", ok: "Crear",
     run: async name => { if (side === "local") { await call("mkdir", { dir: now.current.local, name }); refreshLocal(); } else { await run({ op: "mkdir", path: inside(now.current.remote, name, false) }); refreshRemote(); } },
@@ -227,8 +242,8 @@ export function DeviceView({ data, active }: { data: Open; active: boolean }) {
     title: "Cambiar nombre", label: "Nombre nuevo", value: e.name, ok: "Cambiar",
     run: async name => {
       if (name === e.name) return;
-      if (side === "local") { await call("rename", { path: inside(now.current.local, e.name, true), name }); refreshLocal(); }
-      else { await run({ op: "rename", from: inside(now.current.remote, e.name, false), to: inside(now.current.remote, name, false) }); refreshRemote(); }
+      if (side === "local") { await call("rename", { path: inside(now.current.local, e.name, true), name }); localChanged(inside(now.current.local, name, true), true); refreshLocal(); }
+      else { await run({ op: "rename", from: inside(now.current.remote, e.name, false), to: inside(now.current.remote, name, false) }); remoteChanged(inside(now.current.remote, name, false), true); refreshRemote(); }
     },
   });
   const what = (list: Entry[]) => (list.length === 1 ? `«${list[0].name}»${list[0].dir && !list[0].link ? " y todo lo que tiene adentro" : ""}` : plural(list.length, "elemento", "elementos") + (list.some(e => e.dir) ? ", con todo lo que hay en las carpetas" : ""));
@@ -236,11 +251,13 @@ export function DeviceView({ data, active }: { data: Open; active: boolean }) {
     if (!(await confirm({ title: `¿Borrar de ${site.name}?`, body: `Vas a borrar ${what(list)}. En el dispositivo no hay papelera: no se puede deshacer.`, ok: "Borrar", danger: true }))) return;
     setRemote(s => ({ ...s, loading: true }));
     try { await run({ op: "remove", paths: list.map(e => ({ path: inside(now.current.remote, e.name, false), dir: e.dir && !e.link })) }); toast("Borrado."); } catch (e) { toastError(e); }
+    list.forEach(e => remoteChanged(inside(now.current.remote, e.name, false), true));
     refreshRemote();
   };
   const removeLocal = async (list: Entry[]) => {
     if (!(await confirm({ title: "¿Mandar a la papelera?", body: `Vas a mandar a la papelera ${what(list)}.`, ok: "Mandar a la papelera", danger: true }))) return;
     try { await call("trash", { paths: list.map(e => inside(now.current.local, e.name, true)) }); } catch (e) { toastError(e); }
+    list.forEach(e => localChanged(inside(now.current.local, e.name, true), true));
     refreshLocal();
   };
   const edit = (e: Entry) => { toast(`Abriendo ${e.name}…`); call("edit", { id, path: inside(now.current.remote, e.name, false) }).catch(toastError); };
@@ -252,10 +269,10 @@ export function DeviceView({ data, active }: { data: Open; active: boolean }) {
       { label: "Mostrar en el Explorador", icon: <SquareArrowOutUpRight />, run: () => { call("reveal", { path: inside(local.path, list[0].name, true) }).catch(toastError); } },
       { label: "Copiar ruta", icon: <Copy />, run: () => copyPath(inside(local.path, list[0].name, true)) },
       { label: "Cambiar nombre", icon: <Pencil />, key: "F2", run: () => rename("local", list[0]) }] : []),
-    ...starItem(list, local.path, true),
+    ...starItem(list, local.path, true), ...weigh(list, mine),
     "-", { label: "Mandar a la papelera", icon: <Trash2 />, key: "Supr", danger: true, run: () => removeLocal(list) },
   ] : [
-    { label: "Carpeta nueva", icon: <FolderPlus />, key: "F7", run: () => newFolder("local") }, { label: "Actualizar", icon: <RefreshCw />, key: "F5", run: refreshLocal },
+    { label: "Carpeta nueva", icon: <FolderPlus />, key: "F7", run: () => newFolder("local") }, { label: "Actualizar", icon: <RefreshCw />, key: "F5", run: reloadLocal },
     { label: "Abrir en el Explorador", icon: <FolderOpen />, run: () => { call("reveal", { path: local.path }).catch(toastError); } },
   ]);
   const remoteMenu = (list: Entry[]): MenuItem[] => (list.length ? [
@@ -263,11 +280,11 @@ export function DeviceView({ data, active }: { data: Open; active: boolean }) {
     { label: "Bajar en otra carpeta…", icon: <FolderInput />, run: () => { call<string | null>("pick_folder").then(f => { if (f) download(list, f); }, toastError); } },
     ...(list.length === 1 && !list[0].dir ? [{ label: "Editar", icon: <FilePen />, run: () => edit(list[0]) }] : []),
     ...(list.length === 1 ? [{ label: "Copiar ruta", icon: <Copy />, run: () => copyPath(inside(remote.path, list[0].name, false)) }, { label: "Cambiar nombre", icon: <Pencil />, key: "F2", run: () => rename("remote", list[0]) }] : []),
-    ...starItem(list, remote.path, false),
+    ...starItem(list, remote.path, false), ...weigh(list, theirs),
     { label: "Permisos", icon: <LockKeyhole />, run: () => setPerms({ name: list.length === 1 ? list[0].name : plural(list.length, "elemento", "elementos"), mode: list[0].perm ?? (list[0].dir ? "755" : "644"), run: async mode => { await run({ op: "chmod", paths: list.map(e => inside(now.current.remote, e.name, false)), mode }); refreshRemote(); } }) },
     "-", { label: "Borrar", icon: <Trash2 />, key: "Supr", danger: true, run: () => removeRemote(list) },
   ] : [
-    { label: "Carpeta nueva", icon: <FolderPlus />, key: "F7", run: () => newFolder("remote") }, { label: "Actualizar", icon: <RefreshCw />, key: "F5", run: refreshRemote },
+    { label: "Carpeta nueva", icon: <FolderPlus />, key: "F7", run: () => newFolder("remote") }, { label: "Actualizar", icon: <RefreshCw />, key: "F5", run: reloadRemote },
     { label: "Subir archivos…", icon: <ArrowUp />, run: () => { call<string[] | null>("pick_files").then(f => { if (f?.length) send(true, f.map(path => ({ path }))); }, toastError); } },
   ]);
 
@@ -301,9 +318,9 @@ export function DeviceView({ data, active }: { data: Open; active: boolean }) {
       {compare && <p className="flex animate-enter flex-wrap gap-x-4 gap-y-1 px-1 text-[12px] text-muted">{[["bg-ok", "Solo está de ese lado"], ["bg-primary", "Más nuevo"], ["bg-warn", "Más viejo"], ["bg-bad", "Tamaño distinto"]].map(([c, t]) => <span key={t} className="flex items-center gap-1.5"><i className={cn("size-2 rounded-full", c)} />{t}</span>)}</p>}
       <div className="flex min-h-0 flex-1 gap-2.5">
         <Pane side="local" title={<><Laptop className="size-4 text-muted" />Esta PC</>} {...local} drives={boot.get()?.drives} favorites={localFolders} onFavorite={starLocal} marks={marks?.local} dropping={drop === "local"} canUp={!!parent} onUp={() => parent && navigate("local", parent)}
-          onStep={n => step("local", n)} onOpen={p => navigate("local", p)} onRefresh={refreshLocal} onFile={e => upload([e])} onSend={upload} onDelete={removeLocal} onRename={e => rename("local", e)} onNewFolder={() => newFolder("local")} menu={localMenu} onDrag={(l, e) => drag("local", l, e)} />
+          onStep={n => step("local", n)} onOpen={p => navigate("local", p)} onRefresh={reloadLocal} sizes={mine.sizes} space={mine.space} onFile={e => upload([e])} onSend={upload} onDelete={removeLocal} onRename={e => rename("local", e)} onNewFolder={() => newFolder("local")} menu={localMenu} onDrag={(l, e) => drag("local", l, e)} />
         <Pane side="remote" title={<><DeviceIcon site={site} size="sm" className="size-5.5 rounded-md" /><span className="max-w-32 truncate">{site.name}</span></>} {...remote} favorites={folders} onFavorite={star} marks={marks?.remote} dropping={drop === "remote"} canUp={remote.path !== "/"} onUp={() => navigate("remote", parentRemote(remote.path))}
-          onStep={n => step("remote", n)} onOpen={p => navigate("remote", p)} onRefresh={refreshRemote} onFile={e => download([e])} onSend={download} onDelete={removeRemote} onRename={e => rename("remote", e)} onNewFolder={() => newFolder("remote")} menu={remoteMenu} onDrag={(l, e) => drag("remote", l, e)} />
+          onStep={n => step("remote", n)} onOpen={p => navigate("remote", p)} onRefresh={reloadRemote} sizes={theirs.sizes} space={theirs.space} onFile={e => download([e])} onSend={download} onDelete={removeRemote} onRename={e => rename("remote", e)} onNewFolder={() => newFolder("remote")} menu={remoteMenu} onDrag={(l, e) => drag("remote", l, e)} />
       </div>
       {ghost && <div className="pointer-events-none fixed z-50 max-w-64 animate-pop truncate rounded-lg border border-primary/50 bg-raised px-3 py-1.5 text-[12.5px] font-medium shadow-xl" style={{ left: ghost.x + 14, top: ghost.y + 10 }}>{ghost.text}</div>}
       <PromptDialog ask={prompt} onClose={() => setPrompt(null)} />

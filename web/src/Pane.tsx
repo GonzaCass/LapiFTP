@@ -4,6 +4,7 @@ import type { Entry } from "./api";
 import { fmtDate } from "./dialogs";
 import { cn, fmtBytes, plural } from "./kit/lib";
 import { Button, Loading } from "./kit/ui";
+import type { Size, Space } from "./sizes";
 import { settings } from "./state";
 
 const ROW = 30;
@@ -16,6 +17,7 @@ export type PaneHandle = { focus: () => void };
 
 type Props = {
   side: "local" | "remote"; title: ReactNode; path: string; entries: Entry[]; hidden?: Set<string>; loading: boolean; error: string | null; marks?: Map<string, Mark>;
+  sizes: Map<string, Size>; /** `null`: el equipo no lo informa. */ space?: Space | null;
   drives?: string[]; favorites: string[]; onFavorite: (path: string) => void; dropping: boolean; onOpen: (path: string) => void; onStep: (n: 1 | -1) => void; way?: Way; onRefresh: () => void; onFile: (e: Entry) => void; onUp: () => void; canUp: boolean;
   onNewFolder: () => void; onDelete: (e: Entry[]) => void; onRename: (e: Entry) => void; onSend: (e: Entry[]) => void; menu: (e: Entry[]) => MenuItem[]; onDrag: (e: Entry[], ev: PointerEvent) => void;
 };
@@ -36,6 +38,14 @@ const MARK: Record<Mark, { text: string; cls: string }> = {
   only: { text: "Solo acá", cls: "bg-ok" }, newer: { text: "Más nuevo que el del otro lado", cls: "bg-primary" }, older: { text: "Más viejo que el del otro lado", cls: "bg-warn" }, size: { text: "Tamaño distinto", cls: "bg-bad" },
 };
 
+/** Lo que ocupa una carpeta: mientras se calcula va subiendo. */
+function FolderSize({ s }: { s?: Size }) {
+  if (!s) return null;
+  if (!s.done) return <span className="animate-pulse text-subtle" title="Calculando…">{s.size ? fmtBytes(s.size) : "…"}</span>;
+  if (s.partial) return <span title="Hay carpetas adentro que no se pudieron leer: puede ocupar más">{s.size ? `${fmtBytes(s.size)}+` : "?"}</span>;
+  return <span className="animate-fade">{fmtBytes(s.size)}</span>;
+}
+
 /** Nombre corto de una carpeta: lo último de la ruta. */
 export const folderName = (path: string) => path.split(/[\\/]/).filter(Boolean).pop() ?? "/";
 const same = (a: string, b: string) => { const plain = (p: string) => p.replace(/(.)[\\/]+$/, "$1"); return a.includes("\\") ? plain(a).toLowerCase() === plain(b).toLowerCase() : plain(a) === plain(b); };
@@ -49,7 +59,7 @@ const crumbs = (path: string, local: boolean) => {
 };
 
 export const Pane = forwardRef<PaneHandle, Props>(function Pane(props, ref) {
-  const { side, path, entries, loading, error, marks } = props;
+  const { side, path, entries, loading, error, marks, sizes, space } = props;
   const conf = settings.use();
   const [sort, setSort] = useState<Sort>({ key: "name", desc: false });
   const [picked, setPicked] = useState<Set<string>>(new Set());
@@ -69,8 +79,9 @@ export const Pane = forwardRef<PaneHandle, Props>(function Pane(props, ref) {
     const list = entries.filter(e => (conf?.show_hidden || !(e.name.startsWith(".") || props.hidden?.has(e.name))) && (!text || e.name.toLowerCase().includes(text)));
     const cmp = new Intl.Collator("es", { numeric: true, sensitivity: "base" });
     const way = sort.desc ? -1 : 1;
-    return list.sort((a, b) => +b.dir - +a.dir || (sort.key === "name" ? 0 : sort.key === "perm" ? cmp.compare(a.perm ?? "", b.perm ?? "") : (a[sort.key] ?? 0) - (b[sort.key] ?? 0)) * way || cmp.compare(a.name, b.name) * (sort.key === "name" ? way : 1));
-  }, [entries, filter, sort, conf?.show_hidden, props.hidden]);
+    const value = (e: Entry) => (sort.key === "size" && e.dir ? sizes.get(e.name)?.size ?? 0 : sort.key === "mtime" ? e.mtime ?? 0 : e.size);
+    return list.sort((a, b) => +b.dir - +a.dir || (sort.key === "name" ? 0 : sort.key === "perm" ? cmp.compare(a.perm ?? "", b.perm ?? "") : value(a) - value(b)) * way || cmp.compare(a.name, b.name) * (sort.key === "name" ? way : 1));
+  }, [entries, filter, sort, conf?.show_hidden, props.hidden, sort.key === "size" && sizes]);
   const selected = useMemo(() => rows.filter(e => picked.has(e.name)), [rows, picked]);
 
   // Al cambiar de carpeta se empieza de cero; al refrescar se conserva la selección.
@@ -160,7 +171,11 @@ export const Pane = forwardRef<PaneHandle, Props>(function Pane(props, ref) {
   const first = Math.max(0, Math.floor(view.top / ROW) - 6);
   const visible = rows.slice(first, first + Math.ceil(view.height / ROW) + 12);
   const starred = props.favorites.some(f => same(f, path));
-  const total = selected.reduce((n, e) => n + e.size, 0);
+  // Sin nada elegido se suma toda la carpeta, solo cuando ya se sabe lo que ocupa cada una.
+  const counted = selected.length ? selected : rows;
+  const total = counted.reduce((n, e) => n + (e.dir ? sizes.get(e.name)?.size ?? 0 : e.size), 0);
+  const known = counted.every(e => !e.dir || e.link || sizes.get(e.name)?.done);
+  const used = space?.total ? 1 - space.free / space.total : 0;
   const remote = side === "remote";
   const cols = cn("grid-cols-[minmax(0,1fr)_72px] @min-[400px]:grid-cols-[minmax(0,1fr)_78px_100px]", remote && "@min-[470px]:grid-cols-[minmax(0,1fr)_78px_100px_38px]");
   const wide = "hidden @min-[400px]:block";
@@ -227,7 +242,7 @@ export const Pane = forwardRef<PaneHandle, Props>(function Pane(props, ref) {
                 <div key={e.name} role="option" aria-selected={on} style={{ top: (first + i) * ROW, height: ROW }} onPointerDown={ev => press(e, ev)} onDoubleClick={() => enter(e)} onContextMenu={ev => { ev.stopPropagation(); context(ev, e); }}
                   className={cn("absolute inset-x-1 grid items-center gap-2 rounded-md px-2 text-[13px] transition-[background-color,opacity] duration-100", cols, on ? "bg-primary/22" : "hover:bg-raised", cursor === e.name && "ring-1 ring-primary/50 ring-inset", loading && "opacity-60")}>
                   <span className="flex min-w-0 items-center gap-2"><FileIcon e={e} /><span className="truncate whitespace-pre" title={e.name.length > 30 ? e.name : undefined}>{e.name}</span>{e.link && <span className="shrink-0 text-[11px] text-subtle">enlace</span>}{mark && <i title={MARK[mark].text} className={cn("size-2 shrink-0 rounded-full", MARK[mark].cls)} />}</span>
-                  <span className="text-right text-[12.5px] whitespace-nowrap text-muted tabular-nums">{e.dir ? "" : fmtBytes(e.size)}</span>
+                  <span className="text-right text-[12.5px] whitespace-nowrap text-muted tabular-nums">{e.dir ? <FolderSize s={sizes.get(e.name)} /> : fmtBytes(e.size)}</span>
                   <span className={cn("truncate text-[12.5px] text-muted tabular-nums", wide)}>{fmtDate(e.mtime)}</span>
                   {remote && <span className={cn("text-[12px] text-subtle tabular-nums", widest)}>{e.perm}</span>}
                 </div>
@@ -238,7 +253,14 @@ export const Pane = forwardRef<PaneHandle, Props>(function Pane(props, ref) {
         </div>
       </div>
       <footer className="flex h-7.5 shrink-0 items-center justify-between gap-2 border-t px-3 text-[12px] text-muted">
-        <span className="truncate">{selected.length ? `${plural(selected.length, "elegido", "elegidos")}${total ? `, ${fmtBytes(total)}` : ""}` : `${plural(rows.filter(r => r.dir).length, "carpeta", "carpetas")}, ${plural(rows.filter(r => !r.dir).length, "archivo", "archivos")}`}</span>
+        <span className="min-w-0 flex-1 truncate">{selected.length ? `${plural(selected.length, "elegido", "elegidos")}` : `${plural(rows.filter(r => r.dir).length, "carpeta", "carpetas")}, ${plural(rows.filter(r => !r.dir).length, "archivo", "archivos")}`}{total > 0 && (known || selected.length > 0) && `, ${fmtBytes(total)}${known ? "" : "…"}`}</span>
+        {space && (
+          <span className="flex shrink-0 items-center gap-2 tabular-nums" title={space.total ? `Ocupado: ${fmtBytes(space.total - space.free)} de ${fmtBytes(space.total)}` : "El dispositivo solo informa cuánto queda libre"}>
+            {space.total && <span aria-hidden className="hidden h-1.5 w-16 overflow-hidden rounded-full bg-line-strong @min-[400px]:block"><i className={cn("block h-full rounded-full transition-[width] duration-500", used > 0.97 ? "bg-bad" : used > 0.9 ? "bg-warn" : "bg-primary")} style={{ width: `${used * 100}%` }} /></span>}
+            <span>{fmtBytes(space.free)} libres{space.total && <span className="hidden text-subtle @min-[400px]:inline"> de {fmtBytes(space.total)}</span>}</span>
+          </span>
+        )}
+        {remote && space === null && <span className="hidden shrink-0 text-subtle @min-[400px]:block" title="Este servidor no tiene forma de decir cuánto espacio le queda">Sin dato de espacio</span>}
         {selected.length > 0 && <button type="button" onClick={() => props.onSend(selected)} className="flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 font-medium text-accent hover:bg-hover">{remote ? <><ArrowDown className="size-3.5" />Bajar</> : <><ArrowUp className="size-3.5" />Subir</>}</button>}
       </footer>
       {menu && (

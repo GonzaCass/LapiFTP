@@ -345,6 +345,7 @@ export function SettingsDialog({ open, onClose }: { open: boolean; onClose: () =
       </Section>
       <Section title="Archivos">
         <SettingRow title="Mostrar archivos ocultos"><Switch label="Mostrar archivos ocultos" checked={s.show_hidden} onChange={v => save({ show_hidden: v })} /></SettingRow>
+        <SettingRow title="Calcular cuánto ocupan las carpetas" detail="Recorre las carpetas que tenés a la vista, en esta PC y en el dispositivo. Si lo apagás, podés calcularlas con el clic derecho."><Switch label="Calcular cuánto ocupan las carpetas" checked={s.folder_sizes} onChange={v => save({ folder_sizes: v })} /></SettingRow>
         <SettingRow title="Editor para archivos del dispositivo" detail={s.editor || "Bloc de notas"}><div className="flex gap-2">{s.editor && <Button size="sm" onClick={() => save({ editor: "" })}>Volver al Bloc de notas</Button>}<Button size="sm" onClick={() => call<string | null>("pick_exe").then(f => { if (f) save({ editor: f }); }, toastError)}>Elegir</Button></div></SettingRow>
         <SettingRow title="Subir los cambios al guardar" detail="Cuando editás un archivo del dispositivo, se sube solo cada vez que lo guardás."><Switch label="Subir los cambios al guardar" checked={s.edit_auto_upload} onChange={v => save({ edit_auto_upload: v })} /></SettingRow>
       </Section>

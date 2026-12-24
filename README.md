@@ -10,6 +10,7 @@ FTP, FTPS and SFTP file manager for Windows, made for people who connect to many
 
 - **Saved devices with their own icon**: 31 drawings (PlayStation, Xbox, Nintendo, Steam Deck, PC, NAS, router and more), a custom colour or your own picture. Sort them into groups and favourites, and see which ones are on in your network.
 - **Favourite folders**: star them on the device or on your PC. Your devices' folders also show up on the home screen and open in one click.
+- **See what takes up space**: the size of every file and every folder, plus the free disk space on each side. SFTP shows free and total; over FTP it depends on the server reporting it.
 - **Saved by name**: if you add a device by IP, LapiFTP looks up its network name and keeps finding it even if the IP changes.
 - **Presets for each device**: picking a console fills in the usual protocol, port and number of simultaneous transfers.
 - **Two panes**: your PC on one side, the device on the other. Drag files between them or from Windows Explorer, compare folders and browse both sides in parallel. The side buttons of your mouse go back and forward in the pane under the pointer.
@@ -35,7 +36,7 @@ FTP, FTPS and SFTP file manager for Windows, made for people who connect to many
 
 ## Download
 
-Download `LapiFTP-Setup-0.3.0.exe` from [Releases](https://github.com/GonzaCass/LapiFTP/releases/latest). It installs for your user in `%LOCALAPPDATA%\Programs\LapiFTP` without admin rights. A portable `LapiFTP-0.3.0-portable-windows-x64.exe` is also available.
+Download `LapiFTP-Setup-0.4.0.exe` from [Releases](https://github.com/GonzaCass/LapiFTP/releases/latest). It installs for your user in `%LOCALAPPDATA%\Programs\LapiFTP` without admin rights. A portable `LapiFTP-0.4.0-portable-windows-x64.exe` is also available.
 
 **Requirements**: Windows 10 or 11 (x64) with WebView2, which ships with Windows 11 and Edge.
 

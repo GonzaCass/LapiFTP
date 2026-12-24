@@ -1,7 +1,7 @@
 //! Cliente FTP/FTPS propio: tolera las rarezas de consolas, cámaras y equipos viejos.
 use crate::{
     listing,
-    model::{split, Entry, Fail, Protocol, Res, Site},
+    model::{split, Entry, Fail, Protocol, Res, Site, Space},
     net::{lost, tcp, Io, Meter, Tls, WAIT},
 };
 use std::{net::{IpAddr, SocketAddr}, sync::Arc, time::Duration};
@@ -29,6 +29,11 @@ pub struct Ftp {
     latin: bool,
     auto_encoding: bool,
     log: Log,
+    /// El servidor tiene el comando AVBL (espacio libre).
+    avbl: bool,
+    /// Lo libre que dijo el último listado, como «[ 120.5 GB free]» en las PS3 con webMAN.
+    told: Option<u64>,
+    pub quiet: bool,
     /// Una operación quedó a medias: la conexión ya no sirve.
     pub dirty: bool,
 }
@@ -45,7 +50,7 @@ impl Ftp {
         let io = match (&tls, site.protocol) { (Some(t), Protocol::Ftps) => t.wrap(sock).await?, _ => Io::Plain(sock) };
         let mut c = Self {
             io, buf: vec![], tls: None, protect: false, peer, local, active: site.active_mode, epsv_broken: false, mlsd: false,
-            latin: site.encoding == "latin1", auto_encoding: site.encoding == "auto", log, dirty: false,
+            latin: site.encoding == "latin1", auto_encoding: site.encoding == "auto", log, avbl: false, told: None, quiet: false, dirty: false,
         };
         let (code, text) = c.reply().await?;
         if code != 220 { return Err(Fail::Msg(format!("El servidor no aceptó la conexión: {}", last(&text)))); }
@@ -84,6 +89,7 @@ impl Ftp {
         if code == 211 {
             let feat = feat.to_ascii_uppercase();
             c.mlsd = feat.lines().any(|l| l.trim().starts_with("MLST") || l.trim() == "MLSD");
+            c.avbl = feat.lines().any(|l| l.trim() == "AVBL" || l.trim().starts_with("AVBL "));
             if feat.contains("UTF8") && site.encoding != "latin1" { c.cmd("OPTS UTF8 ON").await?; c.auto_encoding &= false; }
         }
         c.cmd("TYPE I").await?;
@@ -114,13 +120,13 @@ impl Ftp {
         let first = self.line().await?;
         let code: u16 = first.get(..3).and_then(|c| c.parse().ok()).filter(|c| (100..600).contains(c))
             .ok_or_else(|| Fail::Lost("La respuesta del servidor no parece FTP. Revisá el protocolo y el puerto.".into()))?;
-        (self.log)('<', &first);
+        if !self.quiet { (self.log)('<', &first); }
         let mut text = first.clone();
         if first.as_bytes().get(3) == Some(&b'-') {
             let end = format!("{code} ");
             loop {
                 let l = self.line().await?;
-                (self.log)('<', &l);
+                if !self.quiet { (self.log)('<', &l); }
                 text.push('\n');
                 text.push_str(&l);
                 if l.starts_with(&end) || text.len() > 256 * 1024 { break; }
@@ -132,7 +138,7 @@ impl Ftp {
 
     async fn send(&mut self, cmd: &str) -> Res<()> {
         if cmd.contains(['\r', '\n', '\0']) { return Err("El nombre tiene caracteres que FTP no permite.".into()); }
-        (self.log)('>', if cmd.starts_with("PASS ") { "PASS ••••••" } else { cmd });
+        if !self.quiet { (self.log)('>', if cmd.starts_with("PASS ") { "PASS ••••••" } else { cmd }); }
         let mut bytes: Vec<u8> = if self.latin && cmd.chars().all(|c| (c as u32) < 256) { cmd.chars().map(|c| c as u8).collect() } else { cmd.into() };
         bytes.extend_from_slice(b"\r\n");
         timeout(WAIT, async { self.io.write_all(&bytes).await?; self.io.flush().await }).await.map_err(|_| Fail::Lost("El servidor dejó de responder.".into()))?.map_err(lost)
@@ -210,6 +216,7 @@ impl Ftp {
 
     async fn finish(&mut self) -> Res<()> {
         let (code, text) = self.reply().await?;
+        if let Some(n) = told_free(&text) { self.told = Some(n); }
         self.dirty = code == 421;
         if (200..300).contains(&code) { Ok(()) } else { Err(refused(code, &text)) }
     }
@@ -243,6 +250,19 @@ impl Ftp {
         self.finish().await?;
         if self.auto_encoding && std::str::from_utf8(&raw).is_err() { self.latin = true; }
         Ok(listing::parse(&self.decode(&raw), mlsd))
+    }
+
+    pub async fn space(&mut self, path: &str) -> Res<Option<Space>> {
+        let only = |free| Space { free, total: None };
+        if self.avbl {
+            let (code, text) = self.cmd(&format!("AVBL {path}")).await?;
+            if code == 213 { return Ok(last(&text).parse().ok().map(only)); }
+            self.avbl = code != 500 && code != 502;
+        }
+        // Lo que se dijo puede ser de otro disco: se vuelve a preguntar por esta carpeta.
+        if self.told.take().is_none() { return Ok(None); }
+        self.list(path).await?;
+        Ok(self.told.map(only))
     }
 
     /// Tamaño y fecha de un archivo, o `None` si no existe.
@@ -318,6 +338,16 @@ fn refused(code: u16, text: &str) -> Fail {
     }
 }
 
+/// «226 [/dev_hdd0] [ 120.5 GB free …]» → bytes.
+fn told_free(text: &str) -> Option<u64> {
+    let words: Vec<String> = last(text).split(|c: char| c.is_whitespace() || "[]():;".contains(c)).filter(|w| !w.is_empty()).map(str::to_ascii_lowercase).collect();
+    words.windows(3).find(|w| w[2].trim_end_matches([',', '.']) == "free").and_then(|w| {
+        let unit = match w[1].as_str() { "bytes" => 0, "kb" => 10, "mb" => 20, "gb" => 30, "tb" => 40, _ => return None };
+        let n: f64 = w[0].parse().ok().filter(|n: &f64| n.is_finite() && *n >= 0.0)?;
+        Some((n * (1u64 << unit) as f64) as u64)
+    })
+}
+
 fn quoted(t: &str) -> Option<String> {
     let rest = &t[t.find('"')? + 1..];
     let mut out = String::new();
@@ -346,5 +376,9 @@ mod tests {
         assert_eq!(quoted("257 \"/a \"\"b\"\" c\" is cwd").as_deref(), Some("/a \"b\" c"));
         assert_eq!(quoted("257 sin comillas"), None);
         assert_eq!(last("550 No hay"), "No hay");
+        assert_eq!(told_free("226 [/dev_hdd0] [ 120.5 GB free CPU: 60C]"), Some(129_385_889_792));
+        assert_eq!(told_free("226 [/dev_usb000] [ 512.0 MB free]"), Some(512 << 20));
+        assert_eq!(told_free("226 Transfer complete"), None);
+        assert_eq!(told_free("226 feel free"), None);
     }
 }

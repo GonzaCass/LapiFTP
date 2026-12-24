@@ -1,7 +1,7 @@
 //! Cliente SFTP sobre SSH.
 use crate::{
     ftp::Log,
-    model::{split, Entry, Fail, Res, Site, Trust},
+    model::{split, Entry, Fail, Res, Site, Space, Trust},
     net::{lost, tcp, Meter},
 };
 use russh::{
@@ -151,6 +151,16 @@ impl Sftp {
         match self.fs.metadata(path).await {
             Ok(a) => Ok(Some(entry(split(path).1.into(), &a))),
             Err(SftpError::Status(s)) if s.status_code == StatusCode::NoSuchFile => Ok(None),
+            Err(e) => Err(sftp(e)),
+        }
+    }
+    pub async fn space(&self, path: &str) -> Res<Option<Space>> {
+        match self.fs.fs_info(path).await {
+            Ok(Some(i)) if i.blocks > 0 => {
+                let unit = if i.fragment_size > 0 { i.fragment_size } else { i.block_size };
+                Ok(Some(Space { free: i.blocks_avail.saturating_mul(unit), total: Some(i.blocks.saturating_mul(unit)) }))
+            }
+            Ok(_) | Err(SftpError::Status(_)) => Ok(None),
             Err(e) => Err(sftp(e)),
         }
     }

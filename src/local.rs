@@ -1,5 +1,5 @@
 //! Archivos de esta PC.
-use crate::{app::modified, model::{safe_name, Entry, Res}};
+use crate::{app::modified, model::{safe_name, Entry, Res, Space}};
 use std::{os::windows::{fs::MetadataExt, process::CommandExt}, path::{Path, PathBuf}, process::Command};
 
 const HIDDEN: u32 = 0x2 | 0x4;
@@ -21,6 +21,14 @@ pub fn list(path: &str) -> Res<(Vec<Entry>, Vec<String>)> {
 pub fn drives() -> Vec<String> {
     let mask = unsafe { windows_sys::Win32::Storage::FileSystem::GetLogicalDrives() };
     (0..26u8).filter(|i| mask >> i & 1 == 1).map(|i| format!("{}:\\", (b'A' + i) as char)).collect()
+}
+
+pub fn space(path: &str) -> Option<Space> {
+    use std::os::windows::ffi::OsStrExt;
+    let wide: Vec<u16> = Path::new(path).as_os_str().encode_wide().chain([0]).collect();
+    let (mut free, mut total) = (0, 0);
+    let ok = unsafe { windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW(wide.as_ptr(), &mut free, &mut total, std::ptr::null_mut()) } != 0;
+    (ok && total > 0).then_some(Space { free, total: Some(total) })
 }
 
 fn user() -> PathBuf { PathBuf::from(std::env::var_os("USERPROFILE").unwrap_or_else(|| "C:\\".into())) }

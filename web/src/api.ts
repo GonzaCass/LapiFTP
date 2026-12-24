@@ -6,7 +6,7 @@ export type Site = {
 };
 export type Settings = {
   theme: "auto" | "dark" | "light"; max_transfers: number; limit_down: number; limit_up: number; conflict: Policy; show_hidden: boolean; editor: string; edit_auto_upload: boolean;
-  check_online: boolean; local_dir: string; folders: string[];
+  check_online: boolean; local_dir: string; folder_sizes: boolean; folders: string[];
 };
 export type Policy = "ask" | "overwrite" | "newer" | "resume" | "skip" | "rename";
 export type Entry = { name: string; dir: boolean; link: boolean; size: number; mtime: number | null; perm: string | null };

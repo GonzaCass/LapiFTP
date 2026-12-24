@@ -1,4 +1,4 @@
-"""Servidores de prueba locales: FTP (2121), FTP raro sin MLSD ni SIZE (2122), FTPS explícito (2123), FTPS implícito (2124) y SFTP (2222).
+"""Servidores de prueba locales: FTP (2121), FTP raro sin MLSD ni SIZE (2122), FTPS explícito (2123), FTPS implícito (2124), FTP que cuenta lo libre como webMAN (2126) y SFTP (2222).
 Uso: python servers.py CARPETA   (usuario «lapi», contraseña «prueba»; necesita pyftpdlib, pyopenssl y paramiko)"""
 import os, socket, sys, threading, time
 import paramiko
@@ -31,7 +31,15 @@ def ftp(port, base, **attrs):
     h = type(f"H{port}", (base,), {"authorizer": auth, "abstracted_fs": FS, "banner": "Servidor de prueba", "permit_foreign_addresses": False, **attrs})
     last.append(FTPServer(("127.0.0.1", port), h))
 
-ftp(2121, FTPHandler)
+# El 2121 informa el espacio libre con AVBL.
+class Avbl(FTPHandler):
+    proto_cmds = {**FTPHandler.proto_cmds, "AVBL": dict(perm="l", auth=True, arg=None, help="AVBL")}
+    def __init__(self, *a, **k): super().__init__(*a, **k); self._extra_feats = [*self._extra_feats, "AVBL"]
+    def ftp_AVBL(self, line): self.respond("213 123456789")
+ftp(2121, Avbl)
+class Webman(FTPHandler):
+    def respond(self, resp, *a, **k): super().respond("226 [/dev_hdd0] [ 120.5 GB free CPU: 60C]" if resp.startswith("226 Transfer") else resp, *a, **k)
+ftp(2126, Webman)
 # Como una consola: sin FEAT, MLSD, SIZE, MDTM ni EPSV, y anuncia una IP equivocada en PASV.
 few = {k: v for k, v in FTPHandler.proto_cmds.items() if k not in ("FEAT", "MLSD", "MLST", "SIZE", "MDTM", "EPSV", "OPTS", "MFMT")}
 ftp(2122, FTPHandler, proto_cmds=few, masquerade_address="10.99.99.99")
@@ -83,6 +91,18 @@ class Files(paramiko.SFTPServerInterface):
     def mkdir(self, p, a): return self.ok(lambda: os.mkdir(self.p(p)))
     def rmdir(self, p): return self.ok(lambda: os.rmdir(self.p(p)))
     def chattr(self, p, a): return self.ok(lambda: os.utime(self.p(p), (a.st_atime, a.st_mtime)) if a.st_mtime else None)
+class Sftp(paramiko.SFTPServer):
+    """Suma el espacio del disco, como OpenSSH."""
+    def _send_server_version(self):
+        self._read_packet()
+        m = paramiko.Message(); m.add_int(3); m.add_string("statvfs@openssh.com"); m.add_string("2")
+        self._send_packet(2, m); return 3
+    def _process(self, t, n, msg):
+        if t != 200: return super()._process(t, n, msg)
+        if msg.get_text() != "statvfs@openssh.com": return self._send_status(n, paramiko.SFTP_OP_UNSUPPORTED)
+        m = paramiko.Message(); m.add_int(n)
+        for v in (4096, 4096, 1000, 300, 250, 10, 5, 5, 1, 0, 255): m.add_int64(v)
+        self._send_packet(201, m)
 class Auth(paramiko.ServerInterface):
     def check_channel_request(self, kind, i): return paramiko.OPEN_SUCCEEDED
     def get_allowed_auths(self, u): return "password,publickey"
@@ -99,7 +119,7 @@ def serve():
         c, _ = s.accept()
         def go(c=c):
             try:
-                t = paramiko.Transport(c); t.add_server_key(host); t.set_subsystem_handler("sftp", paramiko.SFTPServer, Files); t.start_server(server=Auth())
+                t = paramiko.Transport(c); t.add_server_key(host); t.set_subsystem_handler("sftp", Sftp, Files); t.start_server(server=Auth())
             except Exception as e: print("ssh", e)
         threading.Thread(target=go, daemon=True).start()
 threading.Thread(target=serve, daemon=True).start()
