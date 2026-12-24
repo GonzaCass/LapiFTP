@@ -11,7 +11,7 @@ export type Settings = {
 export type Policy = "ask" | "overwrite" | "newer" | "resume" | "skip" | "rename";
 export type Entry = { name: string; dir: boolean; link: boolean; size: number; mtime: number | null; perm: string | null };
 export type Trust = { host: string; kind: "tls" | "ssh"; fingerprint: string; previous: string | null; reason: string };
-export type Boot = { sites: Site[]; settings: Settings; home: string; drives: string[]; connected: string[]; filezilla: boolean; pending: Record<string, number> };
+export type Boot = { sites: Site[]; settings: Settings; home: string; old_home: string | null; drives: string[]; connected: string[]; filezilla: boolean; pending: Record<string, number> };
 export type Update = { available: boolean; version: string; notes: string };
 export type Job = {
   id: number; site: string; up: boolean; dir: boolean; name: string; local: string; remote: string; size: number; done: number; error: string | null; speed: number; tries: number;

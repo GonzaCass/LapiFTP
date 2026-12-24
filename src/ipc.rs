@@ -33,7 +33,7 @@ fn is_lan(host: &str) -> bool {
 pub async fn handle(app: Arc<App>, cmd: &str, a: Value) -> Res<Value> {
     Ok(match cmd {
         "boot" => json!({
-            "sites": sites(&app), "settings": app.store.lock().unwrap().settings(), "home": local::home(), "drives": local::drives(),
+            "sites": sites(&app), "settings": app.store.lock().unwrap().settings(), "home": local::home(), "old_home": local::old_home(), "drives": local::drives(),
             "connected": app.connected(), "pending": app.pending(), "filezilla": !filezilla::files().is_empty(),
         }),
 

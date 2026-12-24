@@ -12,7 +12,7 @@ FTP, FTPS and SFTP file manager for Windows, made for people who connect to many
 - **Favourite folders**: star them on the device or on your PC. Your devices' folders also show up on the home screen and open in one click.
 - **Saved by name**: if you add a device by IP, LapiFTP looks up its network name and keeps finding it even if the IP changes.
 - **Presets for each device**: picking a console fills in the usual protocol, port and number of simultaneous transfers.
-- **Two panes**: your PC on one side, the device on the other. Drag files between them or from Windows Explorer, compare folders and browse both sides in parallel.
+- **Two panes**: your PC on one side, the device on the other. Drag files between them or from Windows Explorer, compare folders and browse both sides in parallel. The side buttons of your mouse go back and forward in the pane under the pointer.
 - **Several devices at once**, and you can keep browsing while files are transferring.
 - **Transfer queue** that you can pause, close and continue another day from where each file stopped. It retries dropped connections, limits speed and asks before replacing files.
 - **Direct editing**: open a file from the device and it is uploaded every time you save it.
@@ -35,7 +35,7 @@ FTP, FTPS and SFTP file manager for Windows, made for people who connect to many
 
 ## Download
 
-Download `LapiFTP-Setup-0.2.0.exe` from [Releases](https://github.com/GonzaCass/LapiFTP/releases/latest). It installs for your user in `%LOCALAPPDATA%\Programs\LapiFTP` without admin rights. A portable `LapiFTP-0.2.0-portable-windows-x64.exe` is also available.
+Download `LapiFTP-Setup-0.3.0.exe` from [Releases](https://github.com/GonzaCass/LapiFTP/releases/latest). It installs for your user in `%LOCALAPPDATA%\Programs\LapiFTP` without admin rights. A portable `LapiFTP-0.3.0-portable-windows-x64.exe` is also available.
 
 **Requirements**: Windows 10 or 11 (x64) with WebView2, which ships with Windows 11 and Edge.
 

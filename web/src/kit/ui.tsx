@@ -145,7 +145,7 @@ export function Modal({ open, onClose, title, children, footer, wide }: { open: 
   return (
     <dialog
       ref={ref} onCancel={e => { e.preventDefault(); onClose(); }} onClick={e => e.target === ref.current && onClose()}
-      className={cn("m-auto max-h-[86vh] w-[calc(100%-32px)] flex-col overflow-hidden rounded-2xl border border-line-strong bg-surface text-fg shadow-2xl backdrop:bg-black/60 backdrop:backdrop-blur-xs open:flex open:animate-enter", wide ? "max-w-3xl" : "max-w-xl")}
+      className={cn("m-auto max-h-[86vh] w-[calc(100%-32px)] flex-col overflow-hidden rounded-2xl border border-line-strong bg-surface text-fg shadow-2xl backdrop:bg-black/60 backdrop:backdrop-blur-xs open:flex open:animate-enter open:backdrop:animate-fade", wide ? "max-w-3xl" : "max-w-xl")}
     >
       {open && <>
         <header className="flex items-center justify-between gap-3 px-5 pt-4.5 pb-3">

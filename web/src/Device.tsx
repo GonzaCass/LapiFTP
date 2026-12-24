@@ -6,10 +6,11 @@ import { PermsDialog, PromptDialog } from "./dialogs";
 import { confirm, toast, toastError } from "./kit/feedback";
 import { cn, plural } from "./kit/lib";
 import { Button } from "./kit/ui";
-import { Pane, toggleFolder, type Mark, type MenuItem } from "./Pane";
+import { Pane, toggleFolder, type Mark, type MenuItem, type Way } from "./Pane";
 import { boot, open, saveFolders, saveSettings, settings, sites, type Open } from "./state";
 
-type Side = { path: string; entries: Entry[]; hidden?: Set<string>; loading: boolean; error: string | null };
+type Side = { path: string; entries: Entry[]; hidden?: Set<string>; loading: boolean; error: string | null; way?: Way };
+type Name = "local" | "remote";
 const memory = (id: string) => `lapiftp.local.${id}`;
 const parentRemote = (p: string) => p.replace(/\/+$/, "").replace(/\/[^/]*$/, "") || "/";
 const inside = (dir: string, name: string, local: boolean) => (local ? dir.replace(/\\?$/, "\\") : dir.replace(/\/?$/, "/")) + name;
@@ -39,38 +40,52 @@ export function DeviceView({ data, active }: { data: Open; active: boolean }) {
   // Si se pide otra carpeta antes de que llegue la anterior, vale solo la última.
   const turn = useRef({ local: 0, remote: 0 });
   const now = useRef({ local: "", remote: data.path });
+  /** Carpetas visitadas en cada panel. `want` es a la que se está yendo, para poder apretar varias veces seguidas. */
+  const trail = useRef({ local: { list: [] as string[], at: -1, want: -1 }, remote: { list: [data.path], at: 0, want: 0 } });
+  /** Anota la carpeta que se abrió y dice para qué lado se mueve la lista. */
+  const visit = (side: Name, path: string, step: number): Way | undefined => {
+    const before = now.current[side];
+    now.current[side] = path;
+    const t = trail.current[side];
+    if (step) return step < 0 ? "back" : "ahead";
+    if (before === path && t.at >= 0) return undefined;
+    t.list = [...t.list.slice(0, t.at + 1), path].slice(-100);
+    t.at = t.want = t.list.length - 1;
+    return before.startsWith(path) ? "back" : "ahead";
+  };
   const show = useRef(active);
   show.current = active;
 
-  const openLocal = useCallback(async (path: string) => {
+  /** Devuelve si se pudo abrir, o null si mientras tanto se pidió otra. `step` es para atrás o adelante. */
+  const openLocal = useCallback(async (path: string, step = 0) => {
     const t = ++turn.current.local;
     setLocal(s => ({ ...s, loading: true }));
     try {
       const r = await call<{ entries: Entry[]; hidden: string[]; parent: string | null }>("ls", { path });
-      if (t !== turn.current.local) return false;
-      now.current.local = path;
-      setLocal({ path, entries: r.entries, hidden: new Set(r.hidden), loading: false, error: null });
+      if (t !== turn.current.local) return null;
+      const way = visit("local", path, step);
+      setLocal(s => ({ path, entries: r.entries, hidden: new Set(r.hidden), loading: false, error: null, way: way ?? s.way }));
       setParent(r.parent);
       localStorage.setItem(memory(id), path);
       return true;
     } catch (e) {
-      if (t !== turn.current.local) return false;
+      if (t !== turn.current.local) return null;
       if (now.current.local && now.current.local !== path) { setLocal(s => ({ ...s, loading: false })); toastError(e); }
       else setLocal(s => ({ ...s, path: s.path || path, entries: [], loading: false, error: (e as Error).message }));
       return false;
     }
   }, [id]);
-  const openRemote = useCallback(async (path: string) => {
+  const openRemote = useCallback(async (path: string, step = 0) => {
     const t = ++turn.current.remote;
     setRemote(s => ({ ...s, loading: true }));
     try {
       const entries = await call<Entry[]>("remote", { id, op: { op: "list", path } });
-      if (t !== turn.current.remote) return false;
-      now.current.remote = path;
-      setRemote({ path, entries, loading: false, error: null });
+      if (t !== turn.current.remote) return null;
+      const way = visit("remote", path, step);
+      setRemote(s => ({ path, entries, loading: false, error: null, way: way ?? s.way }));
       return true;
     } catch (e) {
-      if (t !== turn.current.remote) return false;
+      if (t !== turn.current.remote) return null;
       if (now.current.remote !== path) { setRemote(s => ({ ...s, loading: false })); toastError(e); }
       else setRemote(s => ({ ...s, entries: [], loading: false, error: (e as Error).message }));
       return false;
@@ -107,22 +122,53 @@ export function DeviceView({ data, active }: { data: Open; active: boolean }) {
     const go = side === "local" ? openLocal : openRemote;
     if (side === "remote" && !path.startsWith("/")) path = inside(before, path, false);
     if (side === "local" && /^[a-z]:$/i.test(path)) path += "\\";
-    go(path).then(ok => {
-      if (!ok || !linked) return;
-      // Navegación en paralelo: si del otro lado existe la misma carpeta, también se abre.
-      const sep = side === "local" ? "\\" : "/";
-      const base = before.endsWith(sep) ? before : before + sep;
-      const other = side === "local" ? "remote" : "local";
-      const at = now.current[other];
-      const openOther = other === "local" ? openLocal : openRemote;
-      if (path.startsWith(base)) {
-        const name = path.slice(base.length);
-        const list = other === "local" ? local.entries : remote.entries;
-        if (name.includes(sep) || !list.some(e => e.dir && e.name === name)) { setLinked(false); toast("Del otro lado no está esa carpeta. Se dejó de navegar en paralelo."); }
-        else openOther(inside(at, name, other === "local"));
-      } else if (before.startsWith(path)) { const up = other === "local" ? parent : at === "/" ? null : parentRemote(at); if (up) openOther(up); }
+    go(path).then(ok => { if (ok) follow(side, before, path); });
+  };
+  const follow = (side: Name, before: string, path: string) => {
+    if (!linked) return;
+    // Navegación en paralelo: si del otro lado existe la misma carpeta, también se abre.
+    const sep = side === "local" ? "\\" : "/";
+    const base = before.endsWith(sep) ? before : before + sep;
+    const other = side === "local" ? "remote" : "local";
+    const at = now.current[other];
+    const openOther = other === "local" ? openLocal : openRemote;
+    if (path.startsWith(base)) {
+      const name = path.slice(base.length);
+      const list = other === "local" ? local.entries : remote.entries;
+      if (name.includes(sep) || !list.some(e => e.dir && e.name === name)) { setLinked(false); toast("Del otro lado no está esa carpeta. Se dejó de navegar en paralelo."); }
+      else openOther(inside(at, name, other === "local"));
+    } else if (before.startsWith(path)) { const up = other === "local" ? parent : at === "/" ? null : parentRemote(at); if (up) openOther(up); }
+  };
+  /** Atrás (-1) o adelante (1) entre las carpetas visitadas de un panel. */
+  const step = (side: Name, n: 1 | -1) => {
+    const t = trail.current[side];
+    const i = t.want + n;
+    if (i < 0 || i >= t.list.length) return;
+    const before = now.current[side];
+    const path = t.list[i];
+    t.want = i;
+    (side === "local" ? openLocal : openRemote)(path, n).then(ok => {
+      if (ok) { t.at = i; follow(side, before, path); return; }
+      if (t.want !== i) return;
+      // Si esa carpeta ya no está, se saca del recorrido.
+      if (ok === false) { t.list.splice(i, 1); if (i < t.at) t.at--; }
+      t.want = t.at;
     });
   };
+  const stepNow = useRef(step);
+  stepNow.current = step;
+  // Los botones del costado del mouse mueven el panel que está debajo del puntero.
+  useEffect(() => {
+    if (!active) return;
+    const press = (e: MouseEvent) => {
+      if (e.button !== 3 && e.button !== 4) return;
+      e.preventDefault();
+      const side = target(e.clientX, e.clientY);
+      if (e.type === "mouseup" && side && !document.querySelector("dialog[open]")) stepNow.current(side, e.button === 3 ? -1 : 1);
+    };
+    addEventListener("mousedown", press); addEventListener("mouseup", press);
+    return () => { removeEventListener("mousedown", press); removeEventListener("mouseup", press); };
+  }, [active]);
 
   useEffect(() => {
     if (!data.go) return;
@@ -244,7 +290,7 @@ export function DeviceView({ data, active }: { data: Open; active: boolean }) {
     <Button size="sm" variant="ghost" aria-pressed={active_} title={title} icon={icon} onClick={onClick} className={cn(active_ && "bg-primary/18 text-accent hover:bg-primary/25 hover:text-accent")}>{children}</Button>
   );
   return (
-    <div className={cn("min-h-0 flex-1 flex-col gap-2.5", active ? "flex" : "hidden")}>
+    <div className={cn("min-h-0 flex-1 flex-col gap-2.5", active ? "flex animate-enter" : "hidden")}>
       <header className="flex items-center gap-3 px-1">
         <DeviceIcon site={site} />
         <div className="min-w-0 flex-1"><h1 className="truncate text-[17px] leading-tight font-semibold">{site.name}</h1><p className="truncate text-[12.5px] text-muted">{PROTOCOLS[site.protocol].name}, {site.user && site.auth !== "anonymous" ? `${site.user} en ` : ""}<span title={site.hostname && `IP ${site.host}`}>{hostOf(site)}:{site.port}</span></p></div>
@@ -252,14 +298,14 @@ export function DeviceView({ data, active }: { data: Open; active: boolean }) {
         <Toggle on={linked} onClick={() => setLinked(!linked)} icon={<Link2 />} title="Al entrar a una carpeta de un lado, abre la misma del otro">Navegar en paralelo</Toggle>
         <Button size="sm" icon={<Unplug />} onClick={() => disconnect(id)}>Desconectar</Button>
       </header>
-      {compare && <p className="flex flex-wrap gap-x-4 gap-y-1 px-1 text-[12px] text-muted">{[["bg-ok", "Solo está de ese lado"], ["bg-primary", "Más nuevo"], ["bg-warn", "Más viejo"], ["bg-bad", "Tamaño distinto"]].map(([c, t]) => <span key={t} className="flex items-center gap-1.5"><i className={cn("size-2 rounded-full", c)} />{t}</span>)}</p>}
+      {compare && <p className="flex animate-enter flex-wrap gap-x-4 gap-y-1 px-1 text-[12px] text-muted">{[["bg-ok", "Solo está de ese lado"], ["bg-primary", "Más nuevo"], ["bg-warn", "Más viejo"], ["bg-bad", "Tamaño distinto"]].map(([c, t]) => <span key={t} className="flex items-center gap-1.5"><i className={cn("size-2 rounded-full", c)} />{t}</span>)}</p>}
       <div className="flex min-h-0 flex-1 gap-2.5">
         <Pane side="local" title={<><Laptop className="size-4 text-muted" />Esta PC</>} {...local} drives={boot.get()?.drives} favorites={localFolders} onFavorite={starLocal} marks={marks?.local} dropping={drop === "local"} canUp={!!parent} onUp={() => parent && navigate("local", parent)}
-          onOpen={p => navigate("local", p)} onRefresh={refreshLocal} onFile={e => upload([e])} onSend={upload} onDelete={removeLocal} onRename={e => rename("local", e)} onNewFolder={() => newFolder("local")} menu={localMenu} onDrag={(l, e) => drag("local", l, e)} />
+          onStep={n => step("local", n)} onOpen={p => navigate("local", p)} onRefresh={refreshLocal} onFile={e => upload([e])} onSend={upload} onDelete={removeLocal} onRename={e => rename("local", e)} onNewFolder={() => newFolder("local")} menu={localMenu} onDrag={(l, e) => drag("local", l, e)} />
         <Pane side="remote" title={<><DeviceIcon site={site} size="sm" className="size-5.5 rounded-md" /><span className="max-w-32 truncate">{site.name}</span></>} {...remote} favorites={folders} onFavorite={star} marks={marks?.remote} dropping={drop === "remote"} canUp={remote.path !== "/"} onUp={() => navigate("remote", parentRemote(remote.path))}
-          onOpen={p => navigate("remote", p)} onRefresh={refreshRemote} onFile={e => download([e])} onSend={download} onDelete={removeRemote} onRename={e => rename("remote", e)} onNewFolder={() => newFolder("remote")} menu={remoteMenu} onDrag={(l, e) => drag("remote", l, e)} />
+          onStep={n => step("remote", n)} onOpen={p => navigate("remote", p)} onRefresh={refreshRemote} onFile={e => download([e])} onSend={download} onDelete={removeRemote} onRename={e => rename("remote", e)} onNewFolder={() => newFolder("remote")} menu={remoteMenu} onDrag={(l, e) => drag("remote", l, e)} />
       </div>
-      {ghost && <div className="pointer-events-none fixed z-50 max-w-64 truncate rounded-lg border border-primary/50 bg-raised px-3 py-1.5 text-[12.5px] font-medium shadow-xl" style={{ left: ghost.x + 14, top: ghost.y + 10 }}>{ghost.text}</div>}
+      {ghost && <div className="pointer-events-none fixed z-50 max-w-64 animate-pop truncate rounded-lg border border-primary/50 bg-raised px-3 py-1.5 text-[12.5px] font-medium shadow-xl" style={{ left: ghost.x + 14, top: ghost.y + 10 }}>{ghost.text}</div>}
       <PromptDialog ask={prompt} onClose={() => setPrompt(null)} />
       <PermsDialog ask={perms} onClose={() => setPerms(null)} />
     </div>

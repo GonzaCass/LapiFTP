@@ -15,7 +15,7 @@ function Row({ j }: { j: Job }) {
   const icon = { running: j.up ? <ArrowUp className="text-ok" /> : <ArrowDown className="text-[#f472b6]" />, waiting: <Clock className="text-subtle" />, ask: <CircleHelp className="text-warn" />, done: <Check className="text-ok" />, skipped: <SkipForward className="text-subtle" />, error: <CircleAlert className="text-bad" /> }[j.state];
   const status = j.state === "running" ? (j.dir ? "Leyendo la carpeta" : `${fmtBytes(j.speed)}/s`) : j.state === "error" ? j.error : { waiting: !online ? "Sigue al conectarte" : j.tries ? "Reintentando" : "En espera", ask: "Ya existe: falta tu respuesta", done: j.up ? "Subido" : "Bajado", skipped: "Salteado" }[j.state];
   return (
-    <li className="grid h-9 grid-cols-[18px_minmax(0,1.3fr)_minmax(0,.8fr)_150px_minmax(0,1fr)_56px] items-center gap-3 rounded-md px-2 text-[12.5px] hover:bg-raised [&>svg]:size-4">
+    <li className="grid h-9 animate-enter grid-cols-[18px_minmax(0,1.3fr)_minmax(0,.8fr)_150px_minmax(0,1fr)_56px] items-center gap-3 rounded-md px-2 text-[12.5px] hover:bg-raised [&>svg]:size-4">
       {icon}
       <span className="truncate" title={j.up ? j.remote : j.local}>{j.name}</span>
       <span className="truncate text-muted">{j.up ? "a" : "de"} {siteName(j.site) || "dispositivo"}</span>
@@ -57,8 +57,8 @@ export function Transfers({ site }: { site: string | null }) {
           <Button size="icon" variant="ghost" className="size-7" aria-label={tab ? "Achicar" : "Mostrar"} onClick={() => setTab(tab ? null : "queue")}>{tab ? <ChevronDown /> : <ChevronUp />}</Button>
         </div>
       </header>
-      {tab === "queue" && <div className="h-[min(11rem,24vh)] overflow-y-auto border-t p-1.5">{q.jobs.length ? <ul>{q.jobs.map(j => <Row key={j.id} j={j} />)}{total > q.jobs.length && <li className="px-2 py-2 text-[12.5px] text-subtle">y {plural(total - q.jobs.length, "más", "más")}</li>}</ul> : <p className="py-12 text-center text-[13px] text-muted">Arrastrá archivos de un panel al otro, o hacé doble clic en uno.</p>}</div>}
-      {tab === "log" && <div ref={box} onScroll={e => { const t = e.currentTarget; stick.current = t.scrollHeight - t.scrollTop - t.clientHeight < 30; }} className="h-[min(11rem,24vh)] overflow-y-auto border-t p-2.5 font-mono text-[12px] leading-relaxed select-text">{lines.map(l => (
+      {tab === "queue" && <div className="h-[min(11rem,24vh)] animate-unfold overflow-y-auto border-t p-1.5">{q.jobs.length ? <ul>{q.jobs.map(j => <Row key={j.id} j={j} />)}{total > q.jobs.length && <li className="px-2 py-2 text-[12.5px] text-subtle">y {plural(total - q.jobs.length, "más", "más")}</li>}</ul> : <p className="py-12 text-center text-[13px] text-muted">Arrastrá archivos de un panel al otro, o hacé doble clic en uno.</p>}</div>}
+      {tab === "log" && <div ref={box} onScroll={e => { const t = e.currentTarget; stick.current = t.scrollHeight - t.scrollTop - t.clientHeight < 30; }} className="h-[min(11rem,24vh)] animate-unfold overflow-y-auto border-t p-2.5 font-mono text-[12px] leading-relaxed select-text">{lines.map(l => (
         <div key={l.id} className={cn("break-all whitespace-pre-wrap", { ">": "text-accent", "<": "text-muted", "!": "text-bad", i: "text-fg" }[l.kind])}><span className="text-subtle">{l.at.toLocaleTimeString("es-AR", { hour12: false })} </span>{l.kind === ">" ? "→ " : l.kind === "<" ? "← " : ""}{l.text}</div>
       ))}{!lines.length && <p className="py-11 text-center font-sans text-[13px] text-muted">Acá vas a ver lo que se dicen tu PC y el dispositivo.</p>}</div>}
     </section>

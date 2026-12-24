@@ -23,10 +23,31 @@ pub fn drives() -> Vec<String> {
     (0..26u8).filter(|i| mask >> i & 1 == 1).map(|i| format!("{}:\\", (b'A' + i) as char)).collect()
 }
 
+fn user() -> PathBuf { PathBuf::from(std::env::var_os("USERPROFILE").unwrap_or_else(|| "C:\\".into())) }
+
+/// La carpeta Descargas que usa Windows, aunque se la haya movido a otro disco.
+fn downloads() -> Option<PathBuf> {
+    use std::os::windows::ffi::OsStringExt;
+    use windows_sys::Win32::{System::Com::CoTaskMemFree, UI::Shell::{FOLDERID_Downloads, SHGetKnownFolderPath}};
+    let mut text = std::ptr::null_mut();
+    unsafe {
+        let ok = SHGetKnownFolderPath(&FOLDERID_Downloads, 0, std::ptr::null_mut(), &mut text) == 0;
+        let path = ok.then(|| {
+            let len = (0..).take_while(|&i| *text.add(i) != 0).count();
+            PathBuf::from(std::ffi::OsString::from_wide(std::slice::from_raw_parts(text, len)))
+        });
+        CoTaskMemFree(text as _);
+        path.filter(|p| p.is_dir())
+    }
+}
+
 pub fn home() -> PathBuf {
-    let user = PathBuf::from(std::env::var_os("USERPROFILE").unwrap_or_else(|| "C:\\".into()));
-    let down = user.join("Downloads");
-    if down.is_dir() { down } else { user }
+    downloads().unwrap_or_else(|| { let down = user().join("Downloads"); if down.is_dir() { down } else { user() } })
+}
+/// La carpeta en la que abrían las versiones anteriores, si no era la que usa Windows.
+pub fn old_home() -> Option<PathBuf> {
+    let old = user().join("Downloads");
+    (old.to_string_lossy().to_lowercase() != home().to_string_lossy().to_lowercase()).then_some(old)
 }
 
 pub fn parent(path: &str) -> Option<String> { Path::new(path).parent().map(|p| p.to_string_lossy().into_owned()) }

@@ -21,8 +21,8 @@ const snapshot = (ask = false) => ({ jobs: [ask && job(9, "notas.txt", true, 120
 
 function answer(cmd: string, a: Record<string, never>): unknown {
   switch (cmd) {
-    case "boot": return { sites, settings, home: "C:\\Users\\ana\\Downloads", drives: ["C:\\", "D:\\"], connected: [], filezilla: true, pending: location.hash === "#cola" ? { a: 12, h: 3 } : {} };
-    case "update_check": return { available: location.hash === "#nueva", version: "0.3.0", notes: "## Novedades\n\n- **Algo nuevo.**" };
+    case "boot": return { sites, settings, home: "C:\\Users\\ana\\Downloads", old_home: null, drives: ["C:\\", "D:\\"], connected: [], filezilla: true, pending: location.hash === "#cola" ? { a: 12, h: 3 } : {} };
+    case "update_check": return { available: location.hash === "#nueva", version: "0.4.0", notes: "## Novedades\n\n- **Algo nuevo.**" };
     case "probe": return { a: true, b: false, c: true, d: false, e: false, f: true, g: true, h: true, i: false };
     case "connect":
       if (a.id === "f" && !a.password) throw { kind: "login", message: "Usuario o contraseña incorrectos." };

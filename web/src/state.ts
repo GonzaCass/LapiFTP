@@ -35,6 +35,11 @@ on<Queue>("queue", queue.set);
 
 export async function start() {
   const b = await call<Boot>("boot");
+  // Hasta la 0.2.0 se abría siempre la Descargas del perfil, aunque Windows usara otra: esa carpeta recordada se olvida una vez.
+  if (!localStorage.getItem("lapiftp.descargas")) {
+    for (const key of Object.keys(localStorage)) if (b.old_home && key.startsWith("lapiftp.local.") && localStorage.getItem(key)?.toLowerCase() === b.old_home.toLowerCase()) localStorage.removeItem(key);
+    localStorage.setItem("lapiftp.descargas", "1");
+  }
   boot.set(b);
   sites.set(b.sites);
   settings.set(b.settings);

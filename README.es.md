@@ -12,7 +12,7 @@ Gestor de archivos por FTP, FTPS y SFTP para Windows, pensado para quien se cone
 - **Carpetas favoritas**: marcalas con la estrella, en el dispositivo o en tu PC. Las de tus dispositivos también aparecen en el inicio y se abren con un clic.
 - **Guardado por nombre**: si agregás un equipo por IP, LapiFTP busca su nombre en la red y lo sigue encontrando aunque cambie la IP.
 - **Valores listos para cada equipo**: al elegir una consola se completan el protocolo, el puerto y la cantidad de transferencias habituales.
-- **Dos paneles**: tu PC de un lado y el dispositivo del otro. Arrastrá archivos entre ellos o desde el Explorador de Windows, compará carpetas y navegá en paralelo.
+- **Dos paneles**: tu PC de un lado y el dispositivo del otro. Arrastrá archivos entre ellos o desde el Explorador de Windows, compará carpetas y navegá en paralelo. Los botones del costado del mouse van atrás y adelante en el panel que está debajo del puntero.
 - **Varios dispositivos a la vez**, y podés seguir navegando mientras transfiere.
 - **Cola de transferencias** que se puede pausar, cerrar y seguir otro día desde donde quedó cada archivo. Reintenta si se corta la conexión, limita la velocidad y pregunta antes de reemplazar.
 - **Edición directa**: abrís un archivo del dispositivo y se sube cada vez que lo guardás.
@@ -34,7 +34,7 @@ Gestor de archivos por FTP, FTPS y SFTP para Windows, pensado para quien se cone
 
 ## Descarga
 
-Bajá `LapiFTP-Setup-0.2.0.exe` desde [Releases](https://github.com/GonzaCass/LapiFTP/releases/latest). Se instala para tu usuario en `%LOCALAPPDATA%\Programs\LapiFTP`, sin permisos de administrador. También está el portable `LapiFTP-0.2.0-portable-windows-x64.exe`.
+Bajá `LapiFTP-Setup-0.3.0.exe` desde [Releases](https://github.com/GonzaCass/LapiFTP/releases/latest). Se instala para tu usuario en `%LOCALAPPDATA%\Programs\LapiFTP`, sin permisos de administrador. También está el portable `LapiFTP-0.3.0-portable-windows-x64.exe`.
 
 **Requisitos**: Windows 10 u 11 (x64) con WebView2, que viene con Windows 11 y con Edge.
 

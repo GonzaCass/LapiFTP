@@ -2,6 +2,21 @@
 @import "./kit/theme.css";
 @import "./kit/light.css";
 
+@theme {
+  /* Al terminar no queda ningún estilo puesto: un transform fijo movería de lugar los menús. */
+  --animate-enter: kit-enter 0.3s var(--ease-kit) backwards;
+  --animate-ahead: ahead 0.24s var(--ease-kit) backwards;
+  --animate-back: back 0.24s var(--ease-kit) backwards;
+  --animate-pop: pop 0.18s var(--ease-kit) backwards;
+  --animate-fade: fade 0.2s ease-out backwards;
+  --animate-unfold: unfold 0.25s var(--ease-kit) backwards;
+  @keyframes ahead { from { opacity: 0; transform: translateX(22px); } }
+  @keyframes back { from { opacity: 0; transform: translateX(-22px); } }
+  @keyframes pop { from { opacity: 0; transform: scale(0.92); } }
+  @keyframes fade { from { opacity: 0; } }
+  @keyframes unfold { from { height: 0; opacity: 0; } }
+}
+
 .device { fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linejoin: round; stroke-linecap: round; }
 .device .f { fill: color-mix(in oklab, currentColor 24%, transparent); }
 .device .s { fill: currentColor; stroke: none; }

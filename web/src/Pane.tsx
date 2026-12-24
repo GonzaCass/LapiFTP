@@ -10,11 +10,13 @@ const ROW = 30;
 type Sort = { key: "name" | "size" | "mtime" | "perm"; desc: boolean };
 export type Mark = "only" | "newer" | "older" | "size";
 export type MenuItem = { label: string; icon: ReactNode; run: () => void; danger?: boolean; key?: string } | "-";
+/** Hacia dónde se navegó: marca de qué lado entra la lista. */
+export type Way = "back" | "ahead";
 export type PaneHandle = { focus: () => void };
 
 type Props = {
   side: "local" | "remote"; title: ReactNode; path: string; entries: Entry[]; hidden?: Set<string>; loading: boolean; error: string | null; marks?: Map<string, Mark>;
-  drives?: string[]; favorites: string[]; onFavorite: (path: string) => void; dropping: boolean; onOpen: (path: string) => void; onRefresh: () => void; onFile: (e: Entry) => void; onUp: () => void; canUp: boolean;
+  drives?: string[]; favorites: string[]; onFavorite: (path: string) => void; dropping: boolean; onOpen: (path: string) => void; onStep: (n: 1 | -1) => void; way?: Way; onRefresh: () => void; onFile: (e: Entry) => void; onUp: () => void; canUp: boolean;
   onNewFolder: () => void; onDelete: (e: Entry[]) => void; onRename: (e: Entry) => void; onSend: (e: Entry[]) => void; menu: (e: Entry[]) => MenuItem[]; onDrag: (e: Entry[], ev: PointerEvent) => void;
 };
 
@@ -146,6 +148,7 @@ export const Pane = forwardRef<PaneHandle, Props>(function Pane(props, ref) {
     if (ev.ctrlKey && ev.key.toLowerCase() === "a") { ev.preventDefault(); return setPicked(new Set(rows.map(r => r.name))); }
     if (ev.ctrlKey && ev.key.toLowerCase() === "f") { ev.preventDefault(); return setFiltering(true); }
     if (ev.ctrlKey && ev.key.toLowerCase() === "l") { ev.preventDefault(); return setEditing(path); }
+    if (ev.altKey && (ev.key === "ArrowLeft" || ev.key === "ArrowRight")) { ev.preventDefault(); return props.onStep(ev.key === "ArrowLeft" ? -1 : 1); }
     if (keys[ev.key]) { ev.preventDefault(); return keys[ev.key](); }
     if (ev.key.length === 1 && !ev.ctrlKey && !ev.altKey && ev.key !== " ") {
       const from = rows.slice(i + 1).concat(rows.slice(0, i + 1));
@@ -169,7 +172,7 @@ export const Pane = forwardRef<PaneHandle, Props>(function Pane(props, ref) {
   );
 
   return (
-    <section data-pane={side} className={cn("@container relative flex min-w-0 flex-1 flex-col overflow-hidden rounded-xl border bg-surface", props.dropping && "border-primary ring-2 ring-primary/40")}>
+    <section data-pane={side} className={cn("@container relative flex min-w-0 flex-1 flex-col overflow-hidden rounded-xl border bg-surface transition-[border-color,box-shadow] duration-200", props.dropping && "border-primary ring-2 ring-primary/40")}>
       <header className="flex h-11 shrink-0 items-center gap-1.5 border-b px-2.5">
         <span className="flex min-w-0 shrink-0 items-center gap-2 pr-1 text-[13px] font-semibold">{props.title}</span>
         <Button size="icon" variant="ghost" className="size-7" title="Subir un nivel (Retroceso)" aria-label="Subir un nivel" disabled={!props.canUp} onClick={props.onUp}><CornerLeftUp /></Button>
@@ -185,7 +188,7 @@ export const Pane = forwardRef<PaneHandle, Props>(function Pane(props, ref) {
               className="h-7 w-full rounded-md border border-primary/60 bg-rail px-2 text-[12.5px] outline-none select-text" />
           </form>
         )}
-        <Button size="icon" variant="ghost" className={cn("size-7", starred && "text-warn hover:text-warn [&_svg]:fill-current")} title={starred ? "Quitar de carpetas favoritas" : "Agregar a carpetas favoritas"} aria-label="Carpeta favorita" aria-pressed={starred} disabled={!path} onClick={() => props.onFavorite(path)}><Star /></Button>
+        <Button size="icon" variant="ghost" className={cn("size-7", starred && "text-warn hover:text-warn [&_svg]:fill-current")} title={starred ? "Quitar de carpetas favoritas" : "Agregar a carpetas favoritas"} aria-label="Carpeta favorita" aria-pressed={starred} disabled={!path} onClick={() => props.onFavorite(path)}><Star key={+starred} className={cn(starred && "animate-pop")} /></Button>
         <Button size="icon" variant="ghost" className="size-7" title="Buscar en esta carpeta (Ctrl+F)" aria-label="Buscar en esta carpeta" onClick={() => { setFiltering(!filtering); setFilter(""); }}><Search /></Button>
         <Button size="icon" variant="ghost" className="size-7" title="Carpeta nueva (F7)" aria-label="Carpeta nueva" onClick={props.onNewFolder}><FolderPlus /></Button>
         <Button size="icon" variant="ghost" className="size-7" title="Actualizar (F5)" aria-label="Actualizar" onClick={props.onRefresh}><RefreshCw className={cn(loading && "animate-spin")} /></Button>
@@ -202,14 +205,15 @@ export const Pane = forwardRef<PaneHandle, Props>(function Pane(props, ref) {
         </nav>
       )}
       {filtering && (
-        <div className="flex shrink-0 items-center gap-2 border-b px-3 py-1.5"><Search className="size-3.5 text-subtle" /><input autoFocus aria-label="Buscar en esta carpeta" placeholder="Buscar en esta carpeta" value={filter} onChange={e => setFilter(e.target.value)} onKeyDown={e => { if (e.key === "Escape") { setFiltering(false); setFilter(""); box.current?.focus(); } if (e.key === "Enter" || e.key === "ArrowDown") { e.preventDefault(); box.current?.focus(); } }} className="h-6 min-w-0 flex-1 bg-transparent text-[13px] outline-none select-text placeholder:text-subtle" />
+        <div className="flex shrink-0 animate-enter items-center gap-2 border-b px-3 py-1.5"><Search className="size-3.5 text-subtle" /><input autoFocus aria-label="Buscar en esta carpeta" placeholder="Buscar en esta carpeta" value={filter} onChange={e => setFilter(e.target.value)} onKeyDown={e => { if (e.key === "Escape") { setFiltering(false); setFilter(""); box.current?.focus(); } if (e.key === "Enter" || e.key === "ArrowDown") { e.preventDefault(); box.current?.focus(); } }} className="h-6 min-w-0 flex-1 bg-transparent text-[13px] outline-none select-text placeholder:text-subtle" />
           <button type="button" aria-label="Cerrar búsqueda" onClick={() => { setFiltering(false); setFilter(""); }} className="text-subtle hover:text-fg"><X className="size-3.5" /></button></div>
       )}
       <div className={cn("grid h-7 shrink-0 items-center gap-2 border-b px-3 text-[12px] text-subtle", cols)}>
         <Head id="name">Nombre</Head><Head id="size" className="justify-end">Tamaño</Head><Head id="mtime" className="hidden @min-[400px]:flex">Modificado</Head>{remote && <Head id="perm" className="hidden @min-[470px]:flex">Perm.</Head>}
       </div>
       <div ref={box} tabIndex={0} role="listbox" aria-multiselectable aria-label={remote ? "Archivos del dispositivo" : "Archivos de esta PC"} onKeyDown={key} onContextMenu={e => context(e)} onPointerDown={e => e.target === e.currentTarget && setPicked(new Set())}
-        className="relative min-h-0 flex-1 overflow-y-auto outline-none focus-visible:outline-none">
+        className="relative min-h-0 flex-1 overflow-x-hidden overflow-y-auto outline-none focus-visible:outline-none">
+        <div key={path} className={props.way === "back" ? "animate-back" : "animate-ahead"} onPointerDown={e => e.target === e.currentTarget && setPicked(new Set())}>
         {error ? (
           <div className="grid place-items-center gap-3 px-6 py-10 text-center"><p className="text-[13px] text-muted">{error}</p><Button size="sm" icon={<RefreshCw />} onClick={props.onRefresh}>Reintentar</Button></div>
         ) : loading && !entries.length ? <Loading /> : !rows.length ? (
@@ -221,7 +225,7 @@ export const Pane = forwardRef<PaneHandle, Props>(function Pane(props, ref) {
               const mark = marks?.get(e.name);
               return (
                 <div key={e.name} role="option" aria-selected={on} style={{ top: (first + i) * ROW, height: ROW }} onPointerDown={ev => press(e, ev)} onDoubleClick={() => enter(e)} onContextMenu={ev => { ev.stopPropagation(); context(ev, e); }}
-                  className={cn("absolute inset-x-1 grid items-center gap-2 rounded-md px-2 text-[13px]", cols, on ? "bg-primary/22" : "hover:bg-raised", cursor === e.name && "ring-1 ring-primary/50 ring-inset", loading && "opacity-60")}>
+                  className={cn("absolute inset-x-1 grid items-center gap-2 rounded-md px-2 text-[13px] transition-[background-color,opacity] duration-100", cols, on ? "bg-primary/22" : "hover:bg-raised", cursor === e.name && "ring-1 ring-primary/50 ring-inset", loading && "opacity-60")}>
                   <span className="flex min-w-0 items-center gap-2"><FileIcon e={e} /><span className="truncate whitespace-pre" title={e.name.length > 30 ? e.name : undefined}>{e.name}</span>{e.link && <span className="shrink-0 text-[11px] text-subtle">enlace</span>}{mark && <i title={MARK[mark].text} className={cn("size-2 shrink-0 rounded-full", MARK[mark].cls)} />}</span>
                   <span className="text-right text-[12.5px] whitespace-nowrap text-muted tabular-nums">{e.dir ? "" : fmtBytes(e.size)}</span>
                   <span className={cn("truncate text-[12.5px] text-muted tabular-nums", wide)}>{fmtDate(e.mtime)}</span>
@@ -231,13 +235,14 @@ export const Pane = forwardRef<PaneHandle, Props>(function Pane(props, ref) {
             })}
           </div>
         )}
+        </div>
       </div>
       <footer className="flex h-7.5 shrink-0 items-center justify-between gap-2 border-t px-3 text-[12px] text-muted">
         <span className="truncate">{selected.length ? `${plural(selected.length, "elegido", "elegidos")}${total ? `, ${fmtBytes(total)}` : ""}` : `${plural(rows.filter(r => r.dir).length, "carpeta", "carpetas")}, ${plural(rows.filter(r => !r.dir).length, "archivo", "archivos")}`}</span>
         {selected.length > 0 && <button type="button" onClick={() => props.onSend(selected)} className="flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 font-medium text-accent hover:bg-hover">{remote ? <><ArrowDown className="size-3.5" />Bajar</> : <><ArrowUp className="size-3.5" />Subir</>}</button>}
       </footer>
       {menu && (
-        <div role="menu" style={{ left: menu.x, top: menu.y }} onPointerDown={e => e.stopPropagation()} className="fixed z-50 w-60 rounded-xl border border-line-strong bg-raised p-1 shadow-2xl">
+        <div role="menu" style={{ left: menu.x, top: menu.y }} onPointerDown={e => e.stopPropagation()} className="fixed z-50 w-60 origin-top-left animate-pop rounded-xl border border-line-strong bg-raised p-1 shadow-2xl">
           {menu.items.map((m, i) => (m === "-" ? <hr key={i} className="my-1" /> : (
             <button key={m.label} type="button" role="menuitem" onClick={() => { setMenu(null); m.run(); }} className={cn("flex h-8 w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-[13px] hover:bg-hover [&_svg]:size-4 [&_svg]:text-muted", m.danger && "text-bad [&_svg]:text-bad")}>{m.icon}<span className="flex-1">{m.label}</span>{m.key && <kbd className="font-sans text-[11.5px] text-subtle">{m.key}</kbd>}</button>
           )))}

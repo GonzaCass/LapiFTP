@@ -130,7 +130,7 @@ export function App() {
       <ResizeEdges maximized={maximized} />
       <div data-drag className="flex h-10 shrink-0 items-center gap-2 pr-1.5 pl-3"><Logo className="size-5" /><span className="font-display text-[13.5px] font-semibold">LapiFTP</span><span className="flex-1" /><WindowControls maximized={maximized} /></div>
       <div className="flex min-h-0 flex-1 gap-2.5 px-2.5 pb-2.5">
-        <nav aria-label="Dispositivos" className={cn("flex shrink-0 flex-col gap-1 rounded-xl border bg-rail p-2", narrow ? "w-15" : "w-56")}>
+        <nav aria-label="Dispositivos" className={cn("flex shrink-0 flex-col gap-1 overflow-hidden rounded-xl border bg-rail p-2 transition-[width] duration-250 ease-kit", narrow ? "w-15" : "w-56")}>
           <button type="button" title="Inicio" aria-current={!active ? "page" : undefined} onClick={() => setActive(null)} className={cn(item, "h-9 px-2.5", !active && "bg-raised", narrow && "justify-center px-0")}><House className="size-4 shrink-0 text-muted" />{!narrow && "Inicio"}</button>
           <div className="my-1 min-h-0 flex-1 overflow-x-hidden overflow-y-auto border-t pt-2">
             {side.map(s => {
@@ -155,7 +155,7 @@ export function App() {
           </div>
         </nav>
         <main className="flex min-w-0 flex-1 flex-col gap-2.5">
-          <div className={cn("min-h-0 flex-1 overflow-y-auto", active && "hidden")}>
+          <div className={cn("min-h-0 flex-1 overflow-y-auto", active ? "hidden" : "animate-enter")}>
             <Home connecting={connecting} onConnect={connect} onEdit={s => setEditing(s ?? newSite())} onImport={() => setImporting(true)} onFolder={(s, path) => { jump.current = { id: s.id, path }; connect(s); }} onDropFolder={(s, path) => { saveFolders(s.id, s.folders.filter(f => f !== path)).catch(toastError); }}
               onFavorite={s => store({ ...s, favorite: !s.favorite })} onDuplicate={s => setEditing({ ...s, id: "", name: `${s.name} (copia)`, has_password: false })} />
           </div>
@@ -164,7 +164,7 @@ export function App() {
         </main>
       </div>
       {quick.length > 0 && active && quick.some(s => s.id === active) && (
-        <div className="fixed right-6 bottom-24 z-30 flex items-center gap-3 rounded-xl border border-line-strong bg-raised px-3.5 py-2.5 text-[13px] shadow-xl">¿Guardás este dispositivo?<Button size="sm" variant="primary" onClick={() => { const s = quick.find(x => x.id === active)!; setEditing({ ...s, id: "", temporary: false, name: "" }); }}>Guardar</Button></div>
+        <div className="fixed right-6 bottom-24 z-30 flex animate-enter items-center gap-3 rounded-xl border border-line-strong bg-raised px-3.5 py-2.5 text-[13px] shadow-xl">¿Guardás este dispositivo?<Button size="sm" variant="primary" onClick={() => { const s = quick.find(x => x.id === active)!; setEditing({ ...s, id: "", temporary: false, name: "" }); }}>Guardar</Button></div>
       )}
       <SiteDialog initial={editing} onClose={() => setEditing(null)} onSaved={(id, go) => { const s = sites.get().find(x => x.id === id); if (go && s) connect(s); else toast("Guardado."); }} />
       <ConnectHelp site={help?.site ?? null} failure={help?.failure ?? null} onClose={() => setHelp(null)} onRetry={p => help && connect(help.site, p ?? help.password)} />

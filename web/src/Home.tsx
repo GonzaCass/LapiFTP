@@ -16,15 +16,18 @@ const ago = (t: number) => {
 
 type Props = { connecting: string | null; onConnect: (s: Site, password?: string) => void; onEdit: (s: Site | null) => void; onImport: () => void; onFavorite: (s: Site) => void; onFolder: (s: Site, path: string) => void; onDropFolder: (s: Site, path: string) => void; onDuplicate: (s: Site) => void };
 
-function Card({ s, connecting, onConnect, onEdit, onFavorite, onDuplicate }: Props & { s: Site }) {
+/** Las tarjetas entran una detrás de otra. */
+const delay = (i: number) => ({ animationDelay: `${Math.min(i, 12) * 30}ms` });
+
+function Card({ s, i, connecting, onConnect, onEdit, onFavorite, onDuplicate }: Props & { s: Site; i: number }) {
   const on = online.use()[s.id];
   const connected = open.use().some(o => o.site.id === s.id);
   const busy = connecting === s.id;
   const tool = "grid size-7 place-items-center rounded-md text-muted hover:bg-hover hover:text-fg [&_svg]:size-3.5";
   return (
-    <article className="group relative overflow-hidden rounded-2xl border bg-surface transition-colors focus-within:border-line-strong hover:border-line-strong" style={{ backgroundImage: `linear-gradient(150deg, color-mix(in oklab, ${colorOf(s)} 13%, transparent), transparent 55%)` }}>
+    <article className="group relative animate-enter overflow-hidden rounded-2xl border bg-surface transition-[border-color,translate,box-shadow] duration-200 ease-kit hover:-translate-y-0.5 hover:shadow-lg focus-within:border-line-strong hover:border-line-strong" style={{ ...delay(i), backgroundImage: `linear-gradient(150deg, color-mix(in oklab, ${colorOf(s)} 13%, transparent), transparent 55%)` }}>
       <button type="button" disabled={!!connecting} onClick={() => onConnect(s)} className="flex w-full flex-col p-4 text-left outline-offset-[-3px]" aria-label={`Conectar a ${s.name}`}>
-        <DeviceIcon site={s} size="lg" />
+        <DeviceIcon site={s} size="lg" className="transition-transform duration-200 ease-kit group-hover:scale-106" />
         <span className="mt-3 block w-full truncate font-display text-[15.5px] font-semibold">{s.name}</span>
         <span className="mt-0.5 block w-full truncate text-[12.5px] text-muted">{PROTOCOLS[s.protocol].name}, {hostOf(s)}:{s.port}</span>
         <span className="mt-3 flex h-5 items-center gap-1.5 text-[12.5px] text-muted">
@@ -78,15 +81,15 @@ export function Home(props: Props) {
         <section aria-label="Carpetas favoritas" className="mb-6">
           <h2 className="mb-2.5 flex items-center gap-2 text-[14px] font-semibold text-muted"><FolderHeart className="size-4" />Carpetas favoritas</h2>
           <div className="grid grid-cols-[repeat(auto-fill,minmax(214px,1fr))] gap-2">
-            {[...all].sort((x, y) => +y.favorite - +x.favorite || x.name.localeCompare(y.name, "es")).flatMap(s => s.folders.map(path => (
-              <div key={s.id + path} className="group relative">
+            {[...all].sort((x, y) => +y.favorite - +x.favorite || x.name.localeCompare(y.name, "es")).flatMap(s => s.folders.map(path => ({ s, path }))).map(({ s, path }, i) => (
+              <div key={s.id + path} style={delay(i)} className="group relative animate-enter">
                 <button type="button" disabled={!!props.connecting} onClick={() => props.onFolder(s, path)} title={path} className="flex w-full min-w-0 items-center gap-3 rounded-xl border bg-surface p-2.5 pr-9 text-left transition-colors hover:border-line-strong hover:bg-raised">
                   <DeviceIcon site={s} size="sm" />
                   <span className="min-w-0"><span className="block truncate text-[13px] font-medium">{folderName(path)}</span><span className="block truncate text-[12px] text-muted">{s.name}</span></span>
                 </button>
                 <button type="button" aria-label={`Quitar ${folderName(path)} de favoritas`} title="Quitar de favoritas" onClick={() => props.onDropFolder(s, path)} className="absolute top-3.5 right-2.5 grid size-6 place-items-center rounded-md text-subtle opacity-0 group-focus-within:opacity-100 group-hover:opacity-100 hover:bg-hover hover:text-fg"><X className="size-3.5" /></button>
               </div>
-            )))}
+            ))}
           </div>
         </section>
       )}
@@ -99,7 +102,7 @@ export function Home(props: Props) {
       ) : !shown.length ? <p className="py-10 text-center text-[13.5px] text-muted">Ningún dispositivo coincide con «{filter}».</p> : groups.map(g => (
         <section key={g} className="mb-6">
           {(g || groups.length > 1) && <h2 className="mb-2.5 text-[14px] font-semibold text-muted">{g || "Sin grupo"}</h2>}
-          <div className="grid grid-cols-[repeat(auto-fill,minmax(214px,1fr))] gap-3">{shown.filter(s => s.group === g).map(s => <Card key={s.id} s={s} {...props} />)}</div>
+          <div className="grid grid-cols-[repeat(auto-fill,minmax(214px,1fr))] gap-3">{shown.filter(s => s.group === g).map((s, i) => <Card key={s.id} s={s} i={i} {...props} />)}</div>
         </section>
       ))}
     </div>
