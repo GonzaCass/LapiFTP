@@ -1,4 +1,4 @@
-import { ArrowDown, ArrowUp, Check, ChevronDown, ChevronUp, CircleAlert, CircleHelp, Clock, ListX, Pause, Play, RotateCcw, SkipForward, X } from "lucide-react";
+import { ArrowDown, ArrowRight, ArrowUp, Check, ChevronDown, ChevronUp, CircleAlert, CircleHelp, Clock, ListX, Pause, Play, RotateCcw, SkipForward, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { call, type Job } from "./api";
 import { toastError } from "./kit/feedback";
@@ -10,15 +10,16 @@ const act = (action: string, ids: number[] = []) => { call("queue", { action, id
 const eta = (s: number) => (!isFinite(s) || s > 360000 ? "" : s < 60 ? `${Math.ceil(s)} s` : s < 3600 ? `${Math.ceil(s / 60)} min` : `${Math.floor(s / 3600)} h ${Math.round((s % 3600) / 60)} min`);
 
 function Row({ j }: { j: Job }) {
-  const online = open.use().some(o => o.site.id === j.site);
+  const opened = open.use();
+  const online = [j.site, j.to].every(id => !id || opened.some(o => o.site.id === id));
   const pct = j.size ? (j.done / j.size) * 100 : j.state === "done" ? 100 : 0;
-  const icon = { running: j.up ? <ArrowUp className="text-ok" /> : <ArrowDown className="text-[#f472b6]" />, waiting: <Clock className="text-subtle" />, ask: <CircleHelp className="text-warn" />, done: <Check className="text-ok" />, skipped: <SkipForward className="text-subtle" />, error: <CircleAlert className="text-bad" /> }[j.state];
-  const status = j.state === "running" ? (j.dir ? "Leyendo la carpeta" : `${fmtBytes(j.speed)}/s`) : j.state === "error" ? j.error : { waiting: !online ? "Sigue al conectarte" : j.tries ? "Reintentando" : "En espera", ask: "Ya existe: falta tu respuesta", done: j.up ? "Subido" : "Bajado", skipped: "Salteado" }[j.state];
+  const icon = { running: j.to ? <ArrowRight className="text-accent" /> : j.up ? <ArrowUp className="text-ok" /> : <ArrowDown className="text-[#f472b6]" />, waiting: <Clock className="text-subtle" />, ask: <CircleHelp className="text-warn" />, done: <Check className="text-ok" />, skipped: <SkipForward className="text-subtle" />, error: <CircleAlert className="text-bad" /> }[j.state];
+  const status = j.state === "running" ? (j.dir ? "Leyendo la carpeta" : `${fmtBytes(j.speed)}/s`) : j.state === "error" ? j.error : { waiting: !online ? "Sigue al conectarte" : j.tries ? "Reintentando" : "En espera", ask: "Ya existe: falta tu respuesta", done: j.to ? "Copiado" : j.up ? "Subido" : "Bajado", skipped: "Salteado" }[j.state];
   return (
     <li className="grid h-9 animate-enter grid-cols-[18px_minmax(0,1.3fr)_minmax(0,.8fr)_150px_minmax(0,1fr)_56px] items-center gap-3 rounded-md px-2 text-[12.5px] hover:bg-raised [&>svg]:size-4">
       {icon}
-      <span className="truncate" title={j.up ? j.remote : j.local}>{j.name}</span>
-      <span className="truncate text-muted">{j.up ? "a" : "de"} {siteName(j.site) || "dispositivo"}</span>
+      <span className="truncate" title={j.to ? j.target : j.up ? j.remote : j.local}>{j.name}</span>
+      <span className="truncate text-muted">{j.to ? `de ${siteName(j.site)} a ${siteName(j.to)}` : `${j.up ? "a" : "de"} ${siteName(j.site) || "dispositivo"}`}</span>
       {j.state === "running" && !j.dir ? <Progress value={pct} /> : <span className="text-muted tabular-nums">{j.dir ? "Carpeta" : fmtBytes(j.size)}</span>}
       <span className={cn("truncate text-muted tabular-nums", j.state === "error" && "text-bad")} title={j.error ?? undefined}>{status}</span>
       <span className="flex justify-end">

@@ -233,7 +233,7 @@ export function ConflictDialog() {
   );
   return (
     <Modal open onClose={() => answer("skip")} title={<><TriangleAlert className="size-5 text-warn" />Ya existe ese archivo</>}>
-      <p className="mb-3 text-[13.5px] break-words text-muted"><strong className="text-fg">{job.name}</strong> ya está en {job.up ? siteName(job.site) : "tu PC"}.</p>
+      <p className="mb-3 text-[13.5px] break-words text-muted"><strong className="text-fg">{job.name}</strong> ya está en {job.to ? siteName(job.to) : job.up ? siteName(job.site) : "tu PC"}.</p>
       <div className="mb-4 grid grid-cols-2 gap-3">
         <Side title="El que ya está" size={e?.size} time={e?.mtime} newer={!!e?.mtime && !!e.new_mtime && e.mtime > e.new_mtime + 2} />
         <Side title="El que llega" size={e?.new_size} time={e?.new_mtime} newer={!!e?.mtime && !!e.new_mtime && e.new_mtime > e.mtime + 2} />

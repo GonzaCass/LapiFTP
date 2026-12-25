@@ -18,6 +18,8 @@ export const settings = store<Settings | null>(null);
 export const boot = store<Boot | null>(null);
 /** Dispositivos conectados, en orden de apertura. */
 export const open = store<Open[]>([]);
+/** Qué dispositivo se ve a la izquierda en la pestaña de cada uno. Sin nada, es esta PC. */
+export const beside = store<Record<string, string>>({});
 export const online = store<Record<string, boolean>>({});
 export const queue = store<Queue>({ jobs: [], paused: false, speed: 0, left: 0, waiting: 0, running: 0, ask: 0, done: 0, errors: 0 });
 /** Versión nueva para ofrecer. */

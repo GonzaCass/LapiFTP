@@ -87,7 +87,7 @@ export function SettingRow({ title, detail, tag, children }: { title: ReactNode;
 }
 
 export function Input({ className, ...props }: ComponentProps<"input">) {
-  return <input className={cn("h-9 w-full min-w-0 rounded-lg border border-line-strong bg-rail px-3 text-[13.5px] transition-shadow outline-none select-text placeholder:text-subtle focus:border-primary/60 focus:ring-3 focus:ring-primary/20 disabled:opacity-45", className)} {...props} />;
+  return <input data-autofocus={props.autoFocus || undefined} className={cn("h-9 w-full min-w-0 rounded-lg border border-line-strong bg-rail px-3 text-[13.5px] transition-shadow outline-none select-text placeholder:text-subtle focus:border-primary/60 focus:ring-3 focus:ring-primary/20 disabled:opacity-45", className)} {...props} />;
 }
 
 export function Field({ label, children }: { label: string; children: ReactNode }) {
@@ -139,7 +139,11 @@ export function Modal({ open, onClose, title, children, footer, wide }: { open: 
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const dialog = ref.current;
-    if (open && !dialog?.open) dialog?.showModal();
+    if (open && !dialog?.open) {
+      dialog?.showModal();
+      // El navegador enfoca el botón de cerrar; se espera un instante para que el campo ya tenga su valor.
+      setTimeout(() => dialog?.querySelector<HTMLElement>("[data-autofocus]")?.focus(), 50);
+    }
     if (!open && dialog?.open) dialog.close();
   }, [open]);
   return (

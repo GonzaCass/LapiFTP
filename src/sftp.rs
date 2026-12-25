@@ -11,7 +11,7 @@ use russh::{
 };
 use russh_sftp::{client::{error::Error as SftpError, SftpSession}, protocol::{FileAttributes, OpenFlags, StatusCode}};
 use std::{sync::{Arc, Mutex}, time::Duration};
-use tokio::{fs::File, io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt}, time::timeout};
+use tokio::{io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncSeekExt, AsyncWriteExt}, time::timeout};
 
 pub struct Sftp {
     ssh: client::Handle<Keys>,
@@ -180,7 +180,7 @@ impl Sftp {
         let _ = self.fs.set_metadata(p, a).await;
     }
 
-    pub async fn download(&self, path: &str, offset: u64, file: &mut File, meter: &Meter) -> Res<()> {
+    pub async fn download<W: AsyncWrite + Unpin>(&self, path: &str, offset: u64, file: &mut W, meter: &Meter) -> Res<()> {
         let mut r = self.fs.open(path).await.map_err(sftp)?;
         if offset > 0 { r.seek(std::io::SeekFrom::Start(offset)).await.map_err(lost)?; }
         let mut chunk = vec![0; 256 * 1024];
@@ -195,7 +195,7 @@ impl Sftp {
         Ok(())
     }
 
-    pub async fn upload(&self, path: &str, offset: u64, file: &mut File, meter: &Meter) -> Res<()> {
+    pub async fn upload<R: AsyncRead + Unpin>(&self, path: &str, offset: u64, file: &mut R, meter: &Meter) -> Res<()> {
         let flags = if offset > 0 { OpenFlags::WRITE } else { OpenFlags::WRITE | OpenFlags::CREATE | OpenFlags::TRUNCATE };
         let mut w = self.fs.open_with_flags(path, flags).await.map_err(sftp)?;
         if offset > 0 { w.seek(std::io::SeekFrom::Start(offset)).await.map_err(lost)?; }

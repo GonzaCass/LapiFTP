@@ -10,7 +10,7 @@ import { cn } from "./kit/lib";
 import { Button, Loading } from "./kit/ui";
 import { ResizeEdges, send, useWindowChrome, WindowControls } from "./kit/window";
 import { Logo } from "./Logo";
-import { boot, online, open, probe, queue, saveFolders, settings, sites, start, update } from "./state";
+import { beside, boot, online, open, probe, queue, saveFolders, settings, sites, start, update } from "./state";
 import { Transfers } from "./Transfers";
 
 export function App() {
@@ -36,6 +36,9 @@ export function App() {
   const todo = useRef<string[]>([]);
   /** Carpeta favorita que se eligió en el inicio, para abrirla al terminar de conectar. */
   const jump = useRef<{ id: string; path: string } | null>(null);
+
+  /** Dispositivo que se está conectando para el panel izquierdo de otro. */
+  const partner = useRef<{ id: string; host: string } | null>(null);
 
   useEffect(() => {
     start().then(() => { const p = boot.get()!.pending; if (Object.keys(p).length) setPending(p); }, toastError);
@@ -81,6 +84,7 @@ export function App() {
 
   const connect = useCallback(async (site: Site, password?: string) => {
     if (jump.current?.id !== site.id) jump.current = null;
+    if (partner.current?.id !== site.id) partner.current = null;
     if (open.get().some(o => o.site.id === site.id)) {
       const go = jump.current?.path;
       jump.current = null;
@@ -100,12 +104,14 @@ export function App() {
       if (host !== site.host) toast(`${site.name} cambió de IP: ahora es ${host}.`);
       open.set(v => [...v.filter(o => o.site.id !== site.id), { site: { ...site, host }, ...rest, go }]);
       sites.set(v => v.map(s => (s.id === site.id ? { ...s, host, last_used: Math.floor(Date.now() / 1000) } : s)));
-      setActive(site.id);
+      const pair = partner.current;
+      partner.current = null;
+      if (pair && open.get().some(o => o.site.id === pair.host)) beside.set(v => ({ ...v, [pair.host]: site.id })); else setActive(site.id);
     } catch (e) {
       if (mine !== attempt.current) return;
       const f = e as Failure;
       if (f.kind === "trust" || (f.kind === "login" && site.auth !== "anonymous")) setHelp({ site, failure: f, password });
-      else toast(`${site.name}: ${f.message}`, "err");
+      else { partner.current = null; toast(`${site.name}: ${f.message}`, "err"); }
     } finally { if (mine === attempt.current) setConnecting(null); }
   }, []);
   const resume = useCallback(() => {
@@ -119,6 +125,13 @@ export function App() {
   useEffect(() => { if (!connecting && !help && todo.current.length) resume(); }, [connecting, help, resume]);
   const store = (s: Site) => call<{ sites: Site[] }>("site_save", { site: { ...s, password: null } }).then(r => sites.set(r.sites), toastError);
   const pick = (s: Site) => (opened.some(o => o.site.id === s.id) ? setActive(s.id) : connect(s));
+
+  const pair = (host: string, s: Site | null) => {
+    if (!s || open.get().some(o => o.site.id === s.id)) { beside.set(v => { const { [host]: _, ...rest } = v; return s ? { ...rest, [host]: s.id } : rest; }); return; }
+    if (connecting) return toast("Esperá a que termine de conectarse el otro.");
+    partner.current = { id: s.id, host };
+    connect(s);
+  };
 
   if (!ready) return <div className="grid h-full place-items-center"><Loading>Abriendo…</Loading></div>;
   const quick = opened.filter(o => o.site.temporary).map(o => o.site);
@@ -159,7 +172,7 @@ export function App() {
             <Home connecting={connecting} onConnect={connect} onEdit={s => setEditing(s ?? newSite())} onImport={() => setImporting(true)} onFolder={(s, path) => { jump.current = { id: s.id, path }; connect(s); }} onDropFolder={(s, path) => { saveFolders(s.id, s.folders.filter(f => f !== path)).catch(toastError); }}
               onFavorite={s => store({ ...s, favorite: !s.favorite })} onDuplicate={s => setEditing({ ...s, id: "", name: `${s.name} (copia)`, has_password: false })} />
           </div>
-          {opened.map(o => <DeviceView key={o.site.id} data={o} active={active === o.site.id} />)}
+          {opened.map(o => <DeviceView key={o.site.id} data={o} active={active === o.site.id} onBeside={pair} />)}
           {(active || running > 0 || busyQueue.ask > 0) && <Transfers site={active} />}
         </main>
       </div>
@@ -167,7 +180,7 @@ export function App() {
         <div className="fixed right-6 bottom-24 z-30 flex animate-enter items-center gap-3 rounded-xl border border-line-strong bg-raised px-3.5 py-2.5 text-[13px] shadow-xl">¿Guardás este dispositivo?<Button size="sm" variant="primary" onClick={() => { const s = quick.find(x => x.id === active)!; setEditing({ ...s, id: "", temporary: false, name: "" }); }}>Guardar</Button></div>
       )}
       <SiteDialog initial={editing} onClose={() => setEditing(null)} onSaved={(id, go) => { const s = sites.get().find(x => x.id === id); if (go && s) connect(s); else toast("Guardado."); }} />
-      <ConnectHelp site={help?.site ?? null} failure={help?.failure ?? null} onClose={() => setHelp(null)} onRetry={p => help && connect(help.site, p ?? help.password)} />
+      <ConnectHelp site={help?.site ?? null} failure={help?.failure ?? null} onClose={() => { partner.current = null; setHelp(null); }} onRetry={p => help && connect(help.site, p ?? help.password)} />
       <ImportDialog open={importing} onClose={() => setImporting(false)} />
       <SettingsDialog open={adjusting} onClose={() => setAdjusting(false)} />
       <ResumeDialog pending={pending} onClose={() => setPending(null)} onResume={ids => { todo.current = ids; resume(); }} />

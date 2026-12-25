@@ -51,7 +51,7 @@ pub struct Queue { jobs: Vec<Job>, next: u64, paused: bool }
 
 /// Lo que se guarda de cada transferencia sin terminar, para seguirla otro día.
 #[derive(Serialize, Deserialize)]
-struct Saved { site: String, up: bool, dir: bool, name: String, local: PathBuf, remote: String, size: u64, mtime: Option<i64>, done: u64, policy: String, partial: bool, #[serde(default)] error: Option<String> }
+struct Saved { site: String, up: bool, dir: bool, name: String, local: PathBuf, remote: String, size: u64, mtime: Option<i64>, done: u64, policy: String, partial: bool, #[serde(default)] error: Option<String>, #[serde(default)] to: Option<String>, #[serde(default)] target: String }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -65,6 +65,9 @@ struct Job {
     name: String,
     local: PathBuf,
     remote: String,
+    /// De un dispositivo a otro: a cuál va y con qué ruta. `site` y `remote` son el origen, y `local` queda vacío.
+    to: Option<String>,
+    target: String,
     size: u64,
     mtime: Option<i64>,
     done: Arc<AtomicU64>,
@@ -82,6 +85,10 @@ struct Job {
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct Item { pub path: String, #[serde(default)] pub dir: bool, #[serde(default)] pub size: u64, #[serde(default)] pub mtime: Option<i64> }
+
+impl Job {
+    fn uses(&self, site: &str) -> bool { self.site == site || self.to.as_deref() == Some(site) }
+}
 
 /// Una conexión prestada para transferir: propia, o la misma con la que se navega.
 enum Lease { Own(Box<Client>), Shared(OwnedMutexGuard<Option<Client>>) }
@@ -222,8 +229,8 @@ impl App {
         let s = self.sessions.lock().unwrap().remove(id);
         {
             let mut q = self.queue.lock().unwrap();
-            for j in q.jobs.iter().filter(|j| j.site == id && j.state == State::Running) { j.cancel.notify_one(); }
-            q.jobs.retain(|j| j.site != id || !matches!(j.state, State::Waiting | State::Ask));
+            for j in q.jobs.iter().filter(|j| j.uses(id) && j.state == State::Running) { j.cancel.notify_one(); }
+            q.jobs.retain(|j| !j.uses(id) || !matches!(j.state, State::Waiting | State::Ask));
         }
         self.dirty.store(true, Relaxed);
         self.drop_idle(id);
@@ -241,8 +248,12 @@ impl App {
 
     /// Falla si algo de `paths` (del dispositivo `site`, o de esta PC) todavía se está transfiriendo.
     pub fn free(&self, site: Option<&str>, paths: &[String]) -> Res<()> {
-        let busy = self.queue.lock().unwrap().jobs.iter().filter(|j| matches!(j.state, State::Waiting | State::Running | State::Ask) && site.is_none_or(|s| s == j.site)).any(|j| {
-            paths.iter().any(|p| if site.is_some() { j.remote == *p || j.remote.starts_with(&format!("{p}/")) } else { j.local.starts_with(p) })
+        let busy = self.queue.lock().unwrap().jobs.iter().filter(|j| matches!(j.state, State::Waiting | State::Running | State::Ask)).any(|j| {
+            let under = |at: &str, p: &str| at == p || at.starts_with(&format!("{p}/"));
+            paths.iter().any(|p| match site {
+                Some(s) => (j.site == s && under(&j.remote, p)) || (j.to.as_deref() == Some(s) && under(&j.target, p)),
+                None => j.to.is_none() && j.local.starts_with(p),
+            })
         });
         if busy { return Err("Todavía se está transfiriendo. Esperá a que termine o cancelalo, y después movelo.".into()); }
         Ok(())
@@ -325,8 +336,8 @@ impl App {
     }
 
     /// Mide lo que ocupa cada carpeta de `path` y lo va avisando. Un pedido nuevo en el mismo panel abandona el anterior.
-    pub async fn sizes(self: &Arc<Self>, id: &str, local: bool, path: &str, names: Vec<String>, scan: u64) -> Res<()> {
-        let key = format!("{}{id}", if local { "l:" } else { "r:" });
+    pub async fn sizes(self: &Arc<Self>, pane: &str, id: &str, local: bool, path: &str, names: Vec<String>, scan: u64) -> Res<()> {
+        let key = pane.to_string();
         self.scans.lock().unwrap().insert(key.clone(), scan);
         if names.is_empty() { return Ok(()); }
         let mut out = Report { app: self.clone(), key, id: id.into(), local, scan, sizes: Default::default(), at: Instant::now() };
@@ -383,9 +394,9 @@ impl App {
         let _one = self.writing.lock().unwrap();
         let sites: std::collections::HashSet<String> = self.store.lock().unwrap().sites().iter().map(|s| s.id.clone()).collect();
         let list: Vec<Saved> = self.queue.lock().unwrap().jobs.iter()
-            .filter(|j| sites.contains(&j.site) && !matches!(j.state, State::Done | State::Skipped) && j.error.as_deref() != Some(CANCELLED))
+            .filter(|j| sites.contains(&j.site) && j.to.as_ref().is_none_or(|t| sites.contains(t)) && !matches!(j.state, State::Done | State::Skipped) && j.error.as_deref() != Some(CANCELLED))
             .map(|j| Saved { site: j.site.clone(), up: j.up, dir: j.dir, name: j.name.clone(), local: j.local.clone(), remote: j.remote.clone(), size: j.size, mtime: j.mtime,
-                done: j.done.load(Relaxed), policy: j.policy.clone(), partial: j.partial, error: if j.state == State::Error { j.error.clone() } else { None } }).collect();
+                done: j.done.load(Relaxed), policy: j.policy.clone(), partial: j.partial, error: if j.state == State::Error { j.error.clone() } else { None }, to: j.to.clone(), target: j.target.clone() }).collect();
         if list.is_empty() { let _ = std::fs::remove_file(path); return; }
         let Ok(raw) = serde_json::to_vec(&list) else { return };
         if std::fs::read(path).is_ok_and(|old| old == raw) { return; }
@@ -396,7 +407,10 @@ impl App {
     /// Dispositivos con transferencias sin terminar, y cuántas tiene cada uno.
     pub fn pending(&self) -> HashMap<String, usize> {
         let mut out = HashMap::new();
-        for j in self.queue.lock().unwrap().jobs.iter().filter(|j| j.state == State::Waiting) { *out.entry(j.site.clone()).or_default() += 1; }
+        for j in self.queue.lock().unwrap().jobs.iter().filter(|j| j.state == State::Waiting) {
+            *out.entry(j.site.clone()).or_default() += 1;
+            if let Some(t) = j.to.as_ref().filter(|t| **t != j.site) { *out.entry(t.clone()).or_default() += 1; }
+        }
         out
     }
 
@@ -420,11 +434,32 @@ impl App {
         Ok(n)
     }
 
+    /// De un dispositivo a otro, pasando por la memoria de esta PC. Sirve también para copiar entre discos del mismo.
+    pub fn enqueue_relay(&self, from: &str, to: &str, items: Vec<Item>, dest: &str, policy: Option<String>) -> Res<usize> {
+        let (a, b) = (self.session(from)?, self.session(to)?);
+        if from == to && a.site.single_connection { return Err("Este dispositivo está configurado para usar una sola conexión, y para copiar adentro del mismo hacen falta dos. Podés cambiarlo editando el dispositivo.".into()); }
+        let policy = policy.unwrap_or_else(|| self.store.lock().unwrap().settings().conflict.clone());
+        // El mismo equipo puede estar guardado dos veces: escribir sobre el archivo que se está leyendo lo borraría.
+        let twin = (&a.site.host, a.site.port) == (&b.site.host, b.site.port);
+        let mut jobs = vec![];
+        for i in items {
+            let name = split(&i.path).1.to_string();
+            if name.is_empty() { return Err("No se puede copiar la carpeta raíz entera.".into()); }
+            let target = join(dest, &name);
+            if twin && target.eq_ignore_ascii_case(&i.path) { return Err("Los dos paneles están en la misma carpeta del mismo dispositivo.".into()); }
+            if twin && i.dir && target.to_lowercase().starts_with(&format!("{}/", i.path.to_lowercase())) { return Err("No se puede copiar una carpeta adentro de sí misma.".into()); }
+            jobs.push(Job { to: Some(to.into()), target, ..new_job(from, false, i.dir, name, PathBuf::new(), i.path, if i.dir { 0 } else { i.size }, i.mtime, &policy) });
+        }
+        let n = jobs.len();
+        self.push(jobs);
+        Ok(n)
+    }
+
     fn push(&self, jobs: Vec<Job>) {
         let mut q = self.queue.lock().unwrap();
         for mut j in jobs {
             // Un mismo destino no puede tener dos transferencias a la vez.
-            if q.jobs.iter().any(|o| o.site == j.site && o.up == j.up && o.local == j.local && o.remote == j.remote && matches!(o.state, State::Waiting | State::Running | State::Ask)) { continue; }
+            if q.jobs.iter().any(|o| o.site == j.site && o.up == j.up && o.local == j.local && o.remote == j.remote && o.to == j.to && o.target == j.target && matches!(o.state, State::Waiting | State::Running | State::Ask)) { continue; }
             q.next += 1;
             j.id = q.next;
             q.jobs.push(j);
@@ -441,16 +476,23 @@ impl App {
         let mut q = self.queue.lock().unwrap();
         if q.paused { return; }
         let mut running: HashMap<String, usize> = HashMap::new();
-        for j in q.jobs.iter().filter(|j| j.state == State::Running) { *running.entry(j.site.clone()).or_default() += 1; }
-        let mut total: usize = running.values().sum();
+        for j in q.jobs.iter().filter(|j| j.state == State::Running) {
+            *running.entry(j.site.clone()).or_default() += 1;
+            if let Some(t) = &j.to { *running.entry(t.clone()).or_default() += 1; }
+        }
+        let mut total = q.jobs.iter().filter(|j| j.state == State::Running).count();
         let now = Instant::now();
         for j in q.jobs.iter_mut() {
             if total >= max { break; }
             if j.state != State::Waiting || j.after.is_some_and(|t| t > now) { continue; }
             let Some(limit) = limits.get(&j.site) else { continue };
-            let count = running.entry(j.site.clone()).or_default();
-            if *count >= *limit { continue; }
-            *count += 1;
+            if running.get(&j.site).is_some_and(|n| n >= limit) { continue; }
+            if let Some(t) = &j.to {
+                let Some(limit) = limits.get(t) else { continue };
+                if running.get(t).is_some_and(|n| n >= limit) { continue; }
+                *running.entry(t.clone()).or_default() += 1;
+            }
+            *running.entry(j.site.clone()).or_default() += 1;
             total += 1;
             j.state = State::Running;
             j.error = None;
@@ -461,9 +503,10 @@ impl App {
     }
 
     async fn work(self: Arc<Self>, id: u64) {
-        let Some((site, cancel)) = self.queue.lock().unwrap().jobs.iter().find(|j| j.id == id).map(|j| (j.site.clone(), j.cancel.clone())) else { return };
+        let Some((site, to, cancel)) = self.queue.lock().unwrap().jobs.iter().find(|j| j.id == id).map(|j| (j.site.clone(), j.to.clone(), j.cancel.clone())) else { return };
         let result = tokio::select! {
             r = async {
+                if let Some(to) = &to { return self.between(id, &site, to).await; }
                 let mut lease = self.lease(&site).await?;
                 let r = self.transfer(id, lease.client()).await;
                 self.give_back(&site, lease);
@@ -491,8 +534,9 @@ impl App {
                     Some(Err(Fail::Lost(_))) if j.tries < 3 => { j.tries += 1; j.state = State::Waiting; j.after = Some(Instant::now() + Duration::from_secs(2 << j.tries)); }
                     Some(Err(e)) => { j.state = State::Error; j.error = Some(e.text()); }
                 }
-                if j.state == State::Done && !j.dir { (self.emit)("transferred", json!({ "site": site, "up": j.up, "local": j.local.parent(), "remote": split(&j.remote).0 })); }
-                if j.dir && j.state == State::Done && j.up { (self.emit)("transferred", json!({ "site": site, "up": true, "remote": split(&j.remote).0 })); }
+                if let (Some(to), State::Done) = (&j.to, j.state) { (self.emit)("transferred", json!({ "site": to, "up": true, "remote": split(&j.target).0 })); }
+                else if j.state == State::Done && !j.dir { (self.emit)("transferred", json!({ "site": site, "up": j.up, "local": j.local.parent(), "remote": split(&j.remote).0 })); }
+                else if j.dir && j.state == State::Done && j.up { (self.emit)("transferred", json!({ "site": site, "up": true, "remote": split(&j.remote).0 })); }
             }
             // Las carpetas ya recorridas no aportan nada en la lista.
             q.jobs.retain(|j| !(j.dir && j.state == State::Done));
@@ -609,6 +653,107 @@ impl App {
         Ok(Outcome::Done)
     }
 
+    /// Toma una conexión con cada dispositivo. Siempre en el mismo orden: si no, dos trabajos cruzados podrían esperarse para siempre.
+    async fn between(self: &Arc<Self>, id: u64, from: &str, to: &str) -> Res<Outcome> {
+        let (one, two) = if from <= to { (from, to) } else { (to, from) };
+        let mut a = self.lease(one).await?;
+        let mut b = match self.lease(two).await { Ok(b) => b, Err(e) => { self.give_back(one, a); return Err(e); } };
+        let r = if from <= to { self.relay(id, a.client(), b.client()).await } else { self.relay(id, b.client(), a.client()).await };
+        self.give_back(one, a);
+        self.give_back(two, b);
+        r
+    }
+
+    /// Lee de un dispositivo y escribe en el otro a la vez, sin pasar por el disco.
+    async fn relay(&self, id: u64, src: &mut Client, dst: &mut Client) -> Res<Outcome> {
+        let (site, to, dir, remote, mut target, mut size, mut mtime, done, policy, mut partial) = {
+            let q = self.queue.lock().unwrap();
+            let j = q.jobs.iter().find(|j| j.id == id).ok_or(CANCELLED)?;
+            (j.site.clone(), j.to.clone(), j.dir, j.remote.clone(), j.target.clone(), j.size, j.mtime, j.done.clone(), j.policy.clone(), j.partial)
+        };
+        let mark = |f: &dyn Fn(&mut Job)| if let Some(j) = self.queue.lock().unwrap().jobs.iter_mut().find(|j| j.id == id) { f(j) };
+        if dir {
+            let list = src.list(&remote).await?;
+            dst.ensure_dir(&target).await?;
+            let mut out = vec![];
+            for e in list {
+                if e.link && e.dir { self.log(&site, 'i', &format!("Se omitió el enlace {}", join(&remote, &e.name))); continue; }
+                out.push(Job { to: to.clone(), target: join(&target, &e.name), ..new_job(&site, false, e.dir, e.name.clone(), PathBuf::new(), join(&remote, &e.name), e.size, e.mtime, &policy) });
+            }
+            return Ok(Outcome::Folder(out));
+        }
+        if partial {
+            // Si el original cambió desde que se cortó, continuarlo mezclaría dos versiones: se manda entero.
+            let now = src.stat(&remote).await?.ok_or("El archivo ya no está en el dispositivo de origen.")?;
+            if now.size != size || !same_time(now.mtime, mtime) {
+                done.store(0, Relaxed);
+                (size, mtime) = (now.size, now.mtime.or(mtime));
+                mark(&|j| { j.size = size; j.mtime = mtime; });
+            }
+        }
+        let sent = done.load(Relaxed);
+        let mut at = 0;
+        if let Some(old) = dst.stat(&target).await? {
+            if old.dir { return Err("En el destino hay una carpeta con ese nombre.".into()); }
+            if partial { if sent > 0 && old.size <= size { at = old.size; } }
+            else {
+                match decide(&policy, size, mtime, old.size, old.mtime) {
+                    Decision::Write => {}
+                    Decision::Resume => at = old.size,
+                    Decision::Skip => return Ok(Outcome::Skipped),
+                    Decision::Ask => return Ok(Outcome::Ask(json!({ "size": old.size, "mtime": old.mtime, "new_size": size, "new_mtime": mtime }))),
+                    Decision::Rename => {
+                        let (d, n) = split(&target);
+                        let names: Vec<String> = dst.list(d).await?.into_iter().map(|e| e.name).collect();
+                        target = join(d, &free_name(n, |n| names.iter().any(|x| x.eq_ignore_ascii_case(n))));
+                    }
+                }
+            }
+        } else { partial = false; }
+        done.store(at, Relaxed);
+        mark(&|j| { j.partial = true; j.target = target.clone(); });
+        if at < size || size == 0 {
+            let read = Meter { done: Default::default(), limit: self.down.clone() };
+            let write = Meter { done: done.clone(), limit: self.up.clone() };
+            let (mut tx, mut rx) = tokio::io::duplex(4 << 20);
+            let failed = AtomicBool::new(false);
+            let (got, put) = tokio::join!(
+                async {
+                    let r = src.download(&remote, at, &mut tx, &read).await;
+                    failed.store(r.is_err(), Relaxed);
+                    drop(tx);
+                    r
+                },
+                async {
+                    use tokio::io::AsyncReadExt;
+                    // El destino se abre recién cuando llega algo: si el origen no se puede leer, lo que había queda como estaba.
+                    let mut first = vec![0; 64 * 1024];
+                    let n = rx.read(&mut first).await?;
+                    if n == 0 && failed.load(Relaxed) { return Ok(()); }
+                    let r = dst.upload(&target, at, &mut (&first[..n]).chain(&mut rx), &write).await;
+                    drop(rx);
+                    r
+                }
+            );
+            // Si falla el destino, la lectura se corta sola: el motivo es el del destino.
+            put?;
+            if let Err(e) = got {
+                // El origen no deja continuar: la próxima vez arranca de cero, pisando lo que este mismo trabajo dejó.
+                if at > 0 && read.done.load(Relaxed) == 0 && matches!(e, Fail::Msg(_)) { mark(&|j| { j.partial = false; j.done.store(0, Relaxed); if partial { j.policy = "overwrite".into(); } }); }
+                return Err(e);
+            }
+        }
+        let got = done.load(Relaxed);
+        if got != size {
+            let real = src.stat(&remote).await?.map(|e| e.size).unwrap_or(size);
+            if got != real { mark(&|j| j.partial = false); return Err(Fail::Msg(format!("La copia quedó incompleta: {got} de {real} bytes."))); }
+            mark(&|j| j.size = got);
+        }
+        if let Some(now) = dst.stat(&target).await? { if now.size != got { mark(&|j| j.partial = false); return Err(Fail::Msg(format!("Llegó incompleto: en el destino hay {} de {got} bytes.", now.size))); } }
+        if let Some(t) = mtime.filter(|t| *t > 0) { dst.set_mtime(&target, t).await; }
+        Ok(Outcome::Done)
+    }
+
     /// Recorre un nivel de carpeta: crea el destino y encola lo que hay adentro.
     async fn folder(&self, site: &str, up: bool, local: &Path, remote: &str, policy: &str, c: &mut Client) -> Res<Outcome> {
         let mut out = vec![];
@@ -649,12 +794,12 @@ impl App {
                 "cancel" => {
                     for j in q.jobs.iter().filter(|j| hit(j)) {
                         if j.state == State::Running { j.cancel.notify_one(); }
-                        if !j.up && j.partial && matches!(j.state, State::Waiting | State::Error) { parts.push(j.local.clone()); }
+                        if !j.up && j.to.is_none() && j.partial && matches!(j.state, State::Waiting | State::Error) { parts.push(j.local.clone()); }
                     }
                     q.jobs.retain(|j| !(hit(j) && !matches!(j.state, State::Running | State::Done | State::Skipped)));
                 }
                 "clear" => {
-                    for j in q.jobs.iter().filter(|j| j.state == State::Error && !j.up && j.partial) { parts.push(j.local.clone()); }
+                    for j in q.jobs.iter().filter(|j| j.state == State::Error && !j.up && j.to.is_none() && j.partial) { parts.push(j.local.clone()); }
                     q.jobs.retain(|j| !matches!(j.state, State::Done | State::Skipped | State::Error));
                 }
                 _ => {}
@@ -685,7 +830,7 @@ impl App {
         let mut order: Vec<&Job> = q.jobs.iter().collect();
         order.sort_by_key(|j| match j.state { State::Ask => (0, j.id as i64), State::Running => (1, j.id as i64), State::Error => (2, j.id as i64), State::Waiting => (3, j.id as i64), _ => (4, -(j.id as i64)) });
         let jobs: Vec<Value> = order.into_iter().take(300).map(|j| json!({
-            "id": j.id, "site": j.site, "up": j.up, "dir": j.dir, "name": j.name, "local": j.local, "remote": j.remote, "size": j.size,
+            "id": j.id, "site": j.site, "up": j.up, "dir": j.dir, "name": j.name, "local": j.local, "remote": j.remote, "to": j.to, "target": j.target, "size": j.size,
             "done": j.done.load(Relaxed), "state": j.state, "error": j.error, "speed": j.seen.1, "existing": j.existing, "tries": j.tries,
         })).collect();
         json!({ "jobs": jobs, "paused": q.paused, "speed": speed, "left": left, "waiting": counts[0], "running": counts[1], "ask": counts[2], "done": counts[3] + counts[4], "errors": counts[5] })
@@ -727,10 +872,10 @@ fn lock_queue(dir: &Path) -> Option<(PathBuf, std::fs::File)> {
 fn load_queue(path: &Path, store: &Store) -> Queue {
     let list: Vec<Saved> = std::fs::read(path).ok().and_then(|r| serde_json::from_slice(&r).ok()).unwrap_or_default();
     let mut q = Queue::default();
-    for s in list.into_iter().filter(|s| store.site(&s.site).is_some()) {
+    for s in list.into_iter().filter(|s| store.site(&s.site).is_some() && s.to.as_ref().is_none_or(|t| store.site(t).is_some())) {
         q.next += 1;
         let mut j = new_job(&s.site, s.up, s.dir, s.name, s.local, s.remote, s.size, s.mtime, &s.policy);
-        (j.id, j.partial, j.done) = (q.next, s.partial, Arc::new(AtomicU64::new(s.done)));
+        (j.id, j.partial, j.done, j.to, j.target) = (q.next, s.partial, Arc::new(AtomicU64::new(s.done)), s.to, s.target);
         if s.error.is_some() { (j.state, j.error) = (State::Error, s.error); }
         q.jobs.push(j);
     }
@@ -761,7 +906,7 @@ impl Report {
 
 fn new_job(site: &str, up: bool, dir: bool, name: String, local: PathBuf, remote: String, size: u64, mtime: Option<i64>, policy: &str) -> Job {
     Job {
-        id: 0, site: site.into(), up, dir, name, local, remote, size, mtime, done: Default::default(), state: State::Waiting, error: None,
+        id: 0, site: site.into(), up, dir, name, local, remote, to: None, target: String::new(), size, mtime, done: Default::default(), state: State::Waiting, error: None,
         policy: policy.into(), partial: false, tries: 0, after: None, cancel: Arc::new(Notify::new()), seen: (0, 0.0), existing: None,
     }
 }
@@ -974,12 +1119,12 @@ mod live {
         let names = || vec!["a".to_string(), "vacía".into(), "no está".into()];
         let ends = |seen: &Mutex<Vec<Value>>| { let mut all = serde_json::Map::new(); for v in seen.lock().unwrap().drain(..) { all.extend(v["sizes"].as_object().unwrap().clone()); } Value::Object(all) };
         let want = json!({ "a": { "size": 71_005, "done": true, "partial": false }, "vacía": { "size": 0, "done": true, "partial": false }, "no está": { "size": 0, "done": true, "partial": true } });
-        app.sizes(&id, false, "/medir", names(), 1).await.unwrap();
+        app.sizes("p", &id, false, "/medir", names(), 1).await.unwrap();
         assert_eq!(ends(&seen), want);
-        app.sizes(&id, true, &home.to_string_lossy(), names(), 1).await.unwrap();
+        app.sizes("p", &id, true, &home.to_string_lossy(), names(), 1).await.unwrap();
         assert_eq!(ends(&seen), want);
         // Un pedido vacío abandona el que está en marcha.
-        let (one, two) = tokio::join!(app.sizes(&id, false, "/medir", names(), 2), app.sizes(&id, false, "/medir", vec![], 3));
+        let (one, two) = tokio::join!(app.sizes("p", &id, false, "/medir", names(), 2), app.sizes("p", &id, false, "/medir", vec![], 3));
         (one.unwrap(), two.unwrap());
         assert_eq!(ends(&seen), json!({}));
         assert_eq!(app.space(&id, "/medir").await.unwrap(), free);
@@ -1109,4 +1254,139 @@ mod live {
     #[tokio::test(flavor = "multi_thread")] #[ignore] async fn resume_ftp() { resumes(2121, Protocol::Ftp).await }
     #[tokio::test(flavor = "multi_thread")] #[ignore] async fn resume_console() { resumes(2122, Protocol::Ftp).await }
     #[tokio::test(flavor = "multi_thread")] #[ignore] async fn resume_sftp() { resumes(2222, Protocol::Sftp).await }
+
+    /// De un dispositivo a otro: carpetas, nombres raros, choques, errores de cada lado y continuar lo cortado.
+    async fn relays(a: Site, b: Site) {
+        let r = rig();
+        let (a, b) = (Site { temporary: false, ..a }, Site { temporary: false, ..b });
+        let root = |s: &Site| r.root.join(if s.port == 2124 { 2125 } else { s.port }.to_string());
+        let dir = format!("relevo-{}-{}", a.port, b.port);
+        let (from, to) = (root(&a).join(format!("{dir}-o")), root(&b).join(format!("{dir}-d")));
+        for s in [&a, &b] { r.app.store.lock().unwrap().put_site(s.clone()).unwrap(); r.open(s.clone()).await; }
+        for d in [&from, &to] { let _ = std::fs::remove_dir_all(d); }
+        std::fs::create_dir_all(from.join("juego ñ/sub/otra")).unwrap();
+        std::fs::create_dir_all(&to).unwrap();
+        let mut big: Vec<u8> = (0..6_000_003u32).map(|i| (i * 7 % 251) as u8).collect();
+        std::fs::write(from.join("juego ñ/grande.bin"), &big).unwrap();
+        std::fs::write(from.join("juego ñ/vacio.txt"), "").unwrap();
+        for i in 0..6 { std::fs::write(from.join(format!("juego ñ/sub/{i}.txt")), format!("archivo {i}")).unwrap(); }
+        std::fs::write(from.join("juego ñ/sub/otra/año #1.txt"), "hola").unwrap();
+        let (o, d) = (format!("/{dir}-o"), format!("/{dir}-d"));
+        let file = |p: String, size: usize| vec![Item { path: p, dir: false, size: size as u64, mtime: None }];
+        let send = |items, dest: &str, policy: Option<&str>| r.app.enqueue_relay(&a.id, &b.id, items, dest, policy.map(Into::into)).unwrap();
+        send(vec![Item { path: format!("{o}/juego ñ"), dir: true, size: 0, mtime: None }], &d, None);
+        let q = r.wait().await;
+        assert_eq!((q["errors"].as_u64(), q["ask"].as_u64(), q["done"].as_u64()), (Some(0), Some(0), Some(9)), "{q}");
+        assert!(std::fs::read(to.join("juego ñ/grande.bin")).unwrap() == big);
+        assert_eq!(std::fs::read(to.join("juego ñ/vacio.txt")).unwrap().len(), 0);
+        assert_eq!(std::fs::read_to_string(to.join("juego ñ/sub/5.txt")).unwrap(), "archivo 5");
+        assert_eq!(std::fs::read_to_string(to.join("juego ñ/sub/otra/año #1.txt")).unwrap(), "hola");
+
+        // Choques: preguntar sin tocar, y guardar los dos.
+        let one = format!("{o}/juego ñ/grande.bin");
+        std::fs::write(to.join("grande.bin"), &big[..1_000_000]).unwrap();
+        send(file(one.clone(), big.len()), &d, None);
+        assert_eq!(r.wait().await["ask"], 1);
+        assert_eq!(std::fs::metadata(to.join("grande.bin")).unwrap().len(), 1_000_000);
+        r.app.queue_action("resolve", &[], Some("rename"));
+        assert_eq!(r.wait().await["errors"], 0);
+        assert!(std::fs::read(to.join("grande (1).bin")).unwrap() == big);
+        send(file(one.clone(), big.len()), &d, Some("resume"));
+        assert_eq!(r.wait().await["errors"], 0);
+        assert!(std::fs::read(to.join("grande.bin")).unwrap() == big, "continuar lo que había");
+
+        // Si el origen no está, lo que había en el destino queda igual. Y si falla el destino se dice por qué.
+        std::fs::write(to.join("no-esta.bin"), "queda").unwrap();
+        send(file(format!("{o}/no-esta.bin"), 5), &d, Some("overwrite"));
+        assert_eq!(r.wait().await["errors"], 1);
+        assert_eq!(std::fs::read_to_string(to.join("no-esta.bin")).unwrap(), "queda");
+        r.app.queue_action("clear", &[], None);
+        send(file(one.clone(), big.len()), "/no-existe", Some("overwrite"));
+        let q = r.wait().await;
+        assert_eq!(q["errors"], 1, "{q}");
+        r.app.queue_action("clear", &[], None);
+
+        // Cortar a la mitad, cerrar, abrir y seguir desde ahí.
+        let _ = std::fs::remove_file(to.join("grande.bin"));
+        let half = || async {
+            r.app.up.set(1500);
+            send(file(one.clone(), big.len()), &d, Some("overwrite"));
+            tokio::time::sleep(Duration::from_millis(1700)).await;
+            r.app.queue_action("pause", &[], None);
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            r.app.save_queue();
+            let part = std::fs::metadata(to.join("grande.bin")).unwrap().len();
+            assert!(part > 300_000 && part < 5_500_000, "{part}");
+            *r.app.queue.lock().unwrap() = load_queue(&r.tmp.path().join("cfg/cola.json"), &r.app.store.lock().unwrap());
+            let p = r.app.pending();
+            assert_eq!((p[&a.id], p[&b.id]), (1, 1));
+            part
+        };
+        let part = half().await;
+        r.app.up.set(200);
+        r.app.changed.notify_one();
+        tokio::time::sleep(Duration::from_millis(900)).await;
+        assert!(std::fs::metadata(to.join("grande.bin")).unwrap().len() >= part, "arrancó de cero");
+        r.app.up.set(0);
+        let q = r.wait().await;
+        assert_eq!(q["errors"], 0, "{q}");
+        assert!(std::fs::read(to.join("grande.bin")).unwrap() == big);
+        // Si el original cambió entre medio, no se mezclan las dos versiones.
+        std::fs::remove_file(to.join("grande.bin")).unwrap();
+        half().await;
+        big.iter_mut().for_each(|b| *b ^= 0x5a);
+        big.push(7);
+        std::fs::write(from.join("juego ñ/grande.bin"), &big).unwrap();
+        r.app.up.set(0);
+        r.app.changed.notify_one();
+        assert_eq!(r.wait().await["errors"], 0);
+        assert!(std::fs::read(to.join("grande.bin")).unwrap() == big);
+        // Cruzados a la vez: ninguno se queda esperando al otro.
+        for i in 0..5 {
+            send(file(format!("{o}/juego ñ/sub/{i}.txt"), 9), &d, Some("overwrite"));
+            r.app.enqueue_relay(&b.id, &a.id, file(format!("{d}/juego ñ/sub/{i}.txt"), 9), &o, Some("overwrite".into())).unwrap();
+        }
+        assert_eq!(r.wait().await["errors"], 0);
+        assert!((0..5).all(|i| to.join(format!("{i}.txt")).exists() && from.join(format!("{i}.txt")).exists()));
+        // Mover algo que se está copiando no se puede, y desconectar uno cancela lo que lo usa.
+        r.app.up.set(300);
+        send(file(one.clone(), big.len()), &format!("{d}/juego ñ"), Some("overwrite"));
+        assert!(r.app.free(Some(&b.id), &[format!("{d}/juego ñ")]).is_err() && r.app.free(Some(&a.id), std::slice::from_ref(&one)).is_err());
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        r.app.disconnect(&b.id).await;
+        assert_eq!(r.wait().await["errors"], 1);
+        // El servidor puede tardar un momento en soltar el archivo que se cortó.
+        for d in [&from, &to] { let _ = std::fs::remove_dir_all(d); }
+    }
+    fn console() -> Site { Site { single_connection: true, ..site(2122, Protocol::Ftp) } }
+    #[tokio::test(flavor = "multi_thread")] #[ignore] async fn relay_ftp_sftp() { relays(site(2121, Protocol::Ftp), site(2222, Protocol::Sftp)).await }
+    #[tokio::test(flavor = "multi_thread")] #[ignore] async fn relay_sftp_console() { relays(site(2222, Protocol::Sftp), console()).await }
+    #[tokio::test(flavor = "multi_thread")] #[ignore] async fn relay_consoles() { relays(console(), Site { single_connection: true, ..site(2126, Protocol::Ftp) }).await }
+    #[tokio::test(flavor = "multi_thread")] #[ignore] async fn relay_tls() { relays(site(2123, Protocol::Ftpes), site(2121, Protocol::Ftp)).await }
+
+    /// Copiar adentro del mismo equipo, como de un USB al disco interno.
+    #[tokio::test(flavor = "multi_thread")] #[ignore]
+    async fn relay_same() {
+        let r = rig();
+        for s in [site(2121, Protocol::Ftp), site(2222, Protocol::Sftp), console()] {
+            let id = s.id.clone();
+            let home = r.root.join(s.port.to_string()).join("mismo");
+            let _ = std::fs::remove_dir_all(&home);
+            std::fs::create_dir_all(home.join("a/dentro")).unwrap();
+            std::fs::create_dir_all(home.join("usb")).unwrap();
+            std::fs::write(home.join("a/dentro/x.bin"), vec![9; 700_000]).unwrap();
+            // Con un solo turno configurado igual tiene que poder.
+            r.open(Site { max_transfers: 1, ..s.clone() }).await;
+            let go = |dest: &str| r.app.enqueue_relay(&id, &id, vec![Item { path: "/mismo/a".into(), dir: true, size: 0, mtime: None }], dest, None);
+            if s.single_connection { assert!(go("/mismo/usb").is_err()); continue; }
+            assert!(go("/mismo").is_err() && go("/mismo/a/dentro").is_err());
+            go("/mismo/usb").unwrap();
+            assert_eq!(r.wait().await["errors"], 0);
+            assert_eq!(std::fs::read(home.join("usb/a/dentro/x.bin")).unwrap(), vec![9; 700_000]);
+            // El mismo equipo guardado dos veces no puede pisar lo que está leyendo.
+            r.app.connect(Site { id: "otro".into(), ..s }, Some("prueba".into())).await.unwrap();
+            assert!(r.app.enqueue_relay(&id, "otro", vec![Item { path: "/mismo/a/dentro/x.bin".into(), dir: false, size: 700_000, mtime: None }], "/mismo/a/dentro", Some("overwrite".into())).is_err());
+            let _ = std::fs::remove_dir_all(&home);
+        }
+    }
 }

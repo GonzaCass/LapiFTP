@@ -14,7 +14,7 @@ export type Trust = { host: string; kind: "tls" | "ssh"; fingerprint: string; pr
 export type Boot = { sites: Site[]; settings: Settings; home: string; old_home: string | null; drives: string[]; connected: string[]; filezilla: boolean; pending: Record<string, number> };
 export type Update = { available: boolean; version: string; notes: string };
 export type Job = {
-  id: number; site: string; up: boolean; dir: boolean; name: string; local: string; remote: string; size: number; done: number; error: string | null; speed: number; tries: number;
+  id: number; site: string; up: boolean; dir: boolean; name: string; local: string; remote: string; /** De un dispositivo a otro: a cuál y con qué ruta. */ to: string | null; target: string; size: number; done: number; error: string | null; speed: number; tries: number;
   state: "waiting" | "running" | "ask" | "done" | "skipped" | "error"; existing: { size: number; mtime: number | null; new_size: number; new_mtime: number | null } | null;
 };
 export type Queue = { jobs: Job[]; paused: boolean; speed: number; left: number; waiting: number; running: number; ask: number; done: number; errors: number };

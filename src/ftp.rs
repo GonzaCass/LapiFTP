@@ -6,8 +6,7 @@ use crate::{
 };
 use std::{net::{IpAddr, SocketAddr}, sync::Arc, time::Duration};
 use tokio::{
-    fs::File,
-    io::{AsyncReadExt, AsyncWriteExt},
+    io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
     net::{TcpListener, TcpStream},
     time::timeout,
 };
@@ -287,7 +286,7 @@ impl Ftp {
         self.ok(&format!("RNTO {to}")).await.map(|_| ())
     }
 
-    pub async fn download(&mut self, path: &str, offset: u64, file: &mut File, meter: &Meter) -> Res<()> {
+    pub async fn download<W: AsyncWrite + Unpin>(&mut self, path: &str, offset: u64, file: &mut W, meter: &Meter) -> Res<()> {
         let mut io = self.data(&format!("RETR {path}"), offset).await?;
         let mut chunk = vec![0; BLOCK];
         loop {
@@ -302,7 +301,7 @@ impl Ftp {
         self.finish().await
     }
 
-    pub async fn upload(&mut self, path: &str, offset: u64, file: &mut File, meter: &Meter) -> Res<()> {
+    pub async fn upload<R: AsyncRead + Unpin>(&mut self, path: &str, offset: u64, file: &mut R, meter: &Meter) -> Res<()> {
         let mut io = self.data(&if offset > 0 { format!("APPE {path}") } else { format!("STOR {path}") }, 0).await?;
         let mut chunk = vec![0; BLOCK];
         loop {

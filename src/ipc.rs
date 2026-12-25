@@ -129,7 +129,7 @@ pub async fn handle(app: Arc<App>, cmd: &str, a: Value) -> Res<Value> {
             let path: String = arg(&a, "path")?;
             if arg(&a, "local")? { block(move || Ok(json!(local::space(&path)))).await? } else { json!(app.space(&arg::<String>(&a, "id")?, &path).await?) }
         }
-        "sizes" => { app.sizes(&arg::<String>(&a, "id")?, arg(&a, "local")?, &arg::<String>(&a, "path")?, arg(&a, "names")?, arg(&a, "scan")?).await?; Value::Null }
+        "sizes" => { app.sizes(&arg::<String>(&a, "pane")?, &arg::<String>(&a, "id")?, arg(&a, "local")?, &arg::<String>(&a, "path")?, arg(&a, "names")?, arg(&a, "scan")?).await?; Value::Null }
         "mkdir" => { local::mkdir(&arg::<String>(&a, "dir")?, &arg::<String>(&a, "name")?)?; Value::Null }
         "rename" => { local::rename(&arg::<String>(&a, "path")?, &arg::<String>(&a, "name")?)?; Value::Null }
         "move" => { let p: Vec<String> = arg(&a, "paths")?; let dir: String = arg(&a, "dir")?; app.free(None, &p)?; block(move || local::relocate(&p, &dir)).await?; Value::Null }
@@ -137,6 +137,7 @@ pub async fn handle(app: Arc<App>, cmd: &str, a: Value) -> Res<Value> {
         "reveal" => { local::reveal(&arg::<String>(&a, "path")?)?; Value::Null }
 
         "enqueue" => json!(app.enqueue(&arg::<String>(&a, "id")?, arg(&a, "up")?, arg::<Vec<Item>>(&a, "items")?, &arg::<String>(&a, "dest")?, arg(&a, "policy")?)?),
+        "relay" => json!(app.enqueue_relay(&arg::<String>(&a, "id")?, &arg::<String>(&a, "to")?, arg::<Vec<Item>>(&a, "items")?, &arg::<String>(&a, "dest")?, arg(&a, "policy")?)?),
         "queue" => { app.queue_action(&arg::<String>(&a, "action")?, &arg::<Option<Vec<u64>>>(&a, "ids")?.unwrap_or_default(), arg::<Option<String>>(&a, "policy")?.as_deref()); Value::Null }
         "update_check" => serde_json::to_value(block(update::check).await?).unwrap_or(Value::Null),
         "update_install" => { block(update::install).await?; Value::Null }

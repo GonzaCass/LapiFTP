@@ -14,6 +14,7 @@ FTP, FTPS and SFTP file manager for Windows, made for people who connect to many
 - **Saved by name**: if you add a device by IP, LapiFTP looks up its network name and keeps finding it even if the IP changes.
 - **Presets for each device**: picking a console fills in the usual protocol, port and number of simultaneous transfers.
 - **Two panes**: your PC on one side, the device on the other. Drag files between them or from Windows Explorer, compare folders and browse both sides in parallel. To move something to another folder on the same device, drag it there or use Ctrl+X and Ctrl+V: nothing is transferred again. The side buttons of your mouse go back and forward in the pane under the pointer.
+- **From one device to another**: put a second device in the left pane and drag between them, for example from a console to your NAS. Data goes through your PC's memory without using its disk. It also copies between drives of the same device, such as from USB to internal storage.
 - **Several devices at once**, and you can keep browsing while files are transferring.
 - **Transfer queue** that you can pause, close and continue another day from where each file stopped. It retries dropped connections, limits speed and asks before replacing files.
 - **Direct editing**: open a file from the device and it is uploaded every time you save it.
@@ -21,6 +22,8 @@ FTP, FTPS and SFTP file manager for Windows, made for people who connect to many
 - **Automatic updates**: checks GitHub Releases and installs the new version in one click.
 
 ![Device](docs/device.png)
+
+![Copying from one device to another](docs/relay.png)
 
 ![Add a device](docs/add.png)
 
@@ -36,7 +39,7 @@ FTP, FTPS and SFTP file manager for Windows, made for people who connect to many
 
 ## Download
 
-Download `LapiFTP-Setup-0.5.0.exe` from [Releases](https://github.com/GonzaCass/LapiFTP/releases/latest). It installs for your user in `%LOCALAPPDATA%\Programs\LapiFTP` without admin rights. A portable `LapiFTP-0.5.0-portable-windows-x64.exe` is also available.
+Download `LapiFTP-Setup-0.6.0.exe` from [Releases](https://github.com/GonzaCass/LapiFTP/releases/latest). It installs for your user in `%LOCALAPPDATA%\Programs\LapiFTP` without admin rights. A portable `LapiFTP-0.6.0-portable-windows-x64.exe` is also available.
 
 **Requirements**: Windows 10 or 11 (x64) with WebView2, which ships with Windows 11 and Edge.
 

@@ -1,7 +1,7 @@
 //! Un servidor remoto, sin importar el protocolo.
 use crate::{ftp::{Ftp, Log}, model::*, net::Meter, sftp::Sftp};
 use serde::Deserialize;
-use tokio::fs::File;
+use tokio::io::{AsyncRead, AsyncWrite};
 
 pub enum Client { Ftp(Box<Ftp>), Sftp(Box<Sftp>) }
 
@@ -39,8 +39,8 @@ impl Client {
     pub async fn rename(&mut self, a: &str, b: &str) -> Res<()> { on!(self, c => c.rename(a, b).await) }
     pub async fn delete(&mut self, p: &str) -> Res<()> { on!(self, c => c.delete(p).await) }
     pub async fn chmod(&mut self, p: &str, m: u32) -> Res<()> { on!(self, c => c.chmod(p, m).await) }
-    pub async fn download(&mut self, p: &str, at: u64, f: &mut File, m: &Meter) -> Res<()> { on!(self, c => c.download(p, at, f, m).await) }
-    pub async fn upload(&mut self, p: &str, at: u64, f: &mut File, m: &Meter) -> Res<()> { on!(self, c => c.upload(p, at, f, m).await) }
+    pub async fn download<W: AsyncWrite + Unpin>(&mut self, p: &str, at: u64, f: &mut W, m: &Meter) -> Res<()> { on!(self, c => c.download(p, at, f, m).await) }
+    pub async fn upload<R: AsyncRead + Unpin>(&mut self, p: &str, at: u64, f: &mut R, m: &Meter) -> Res<()> { on!(self, c => c.upload(p, at, f, m).await) }
     pub async fn set_mtime(&mut self, p: &str, t: i64) { if let Client::Sftp(c) = self { c.set_mtime(p, t).await } }
     /// Espacio del disco donde está la carpeta, si el equipo lo informa.
     pub async fn space(&mut self, p: &str) -> Res<Option<Space>> { on!(self, c => c.space(p).await) }
@@ -103,7 +103,7 @@ impl Client {
                 for p in paths {
                     let name = split(p).1;
                     self.rename(p, &join(dir, name)).await.map_err(|e| match e {
-                        Fail::Msg(m) => Fail::Msg(format!("El dispositivo no pudo mover «{name}». Si la otra carpeta está en otro disco (por ejemplo, un USB), hay que bajarlo y volver a subirlo ahí. {m}")),
+                        Fail::Msg(m) => Fail::Msg(format!("El dispositivo no pudo mover «{name}». Si la otra carpeta está en otro disco (por ejemplo, un USB), copialo: elegí este mismo dispositivo en el panel izquierdo y arrastralo de un lado al otro. {m}")),
                         e => e,
                     })?;
                 }

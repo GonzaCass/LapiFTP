@@ -16,7 +16,7 @@ export type Way = "back" | "ahead";
 export type PaneHandle = { focus: () => void };
 
 type Props = {
-  side: "local" | "remote"; title: ReactNode; path: string; entries: Entry[]; hidden?: Set<string>; loading: boolean; error: string | null; marks?: Map<string, Mark>;
+  side: "local" | "remote"; /** Muestra un dispositivo, no esta PC. */ far: boolean; /** Pasar al otro panel. */ sending: { text: string; icon: ReactNode; hint: string }; title: ReactNode; path: string; entries: Entry[]; hidden?: Set<string>; loading: boolean; error: string | null; marks?: Map<string, Mark>;
   sizes: Map<string, Size>; /** `null`: el equipo no lo informa. */ space?: Space | null;
   drives?: string[]; favorites: string[]; onFavorite: (path: string) => void; dropping: boolean; onOpen: (path: string) => void; onStep: (n: 1 | -1) => void; way?: Way; onRefresh: () => void; onFile: (e: Entry) => void; onUp: () => void; canUp: boolean;
   onNewFolder: () => void; onDelete: (e: Entry[]) => void; onRename: (e: Entry) => void; onSend: (e: Entry[]) => void; menu: (e: Entry[]) => MenuItem[]; onDrag: (e: Entry[], ev: PointerEvent) => void;
@@ -116,7 +116,7 @@ export const Pane = forwardRef<PaneHandle, Props>(function Pane(props, ref) {
     if (ev.ctrlKey) setPicked(p => { const n = new Set(p); if (!n.delete(name)) n.add(name); return n; });
     else setPicked(new Set([name]));
   };
-  const full = (name: string) => (side === "local" ? path.replace(/\\?$/, "\\") : path.replace(/\/?$/, "/")) + name;
+  const full = (name: string) => (props.far ? path.replace(/\/?$/, "/") : path.replace(/\\?$/, "\\")) + name;
   const aimed = (to: string) => !!props.over && same(props.over, to) && "bg-primary/30 text-fg ring-1 ring-primary ring-inset";
   const enter = (e: Entry) => (e.dir ? props.onOpen(full(e.name)) : props.onFile(e));
 
@@ -182,7 +182,7 @@ export const Pane = forwardRef<PaneHandle, Props>(function Pane(props, ref) {
   const total = counted.reduce((n, e) => n + (e.dir ? sizes.get(e.name)?.size ?? 0 : e.size), 0);
   const known = counted.every(e => !e.dir || e.link || sizes.get(e.name)?.done);
   const used = space?.total ? 1 - space.free / space.total : 0;
-  const remote = side === "remote";
+  const remote = props.far;
   const trailTo = crumbs(path, !remote);
   const above = trailTo[trailTo.length - 2]?.path;
   const taken = props.moving && same(props.moving.dir, path) ? props.moving.names : [];
@@ -243,13 +243,13 @@ export const Pane = forwardRef<PaneHandle, Props>(function Pane(props, ref) {
       <div className={cn("grid h-7 shrink-0 items-center gap-2 border-b px-3 text-[12px] text-subtle", cols)}>
         <Head id="name">Nombre</Head><Head id="size" className="justify-end">Tamaño</Head><Head id="mtime" className="hidden @min-[400px]:flex">Modificado</Head>{remote && <Head id="perm" className="hidden @min-[470px]:flex">Perm.</Head>}
       </div>
-      <div ref={box} tabIndex={0} role="listbox" aria-multiselectable aria-label={remote ? "Archivos del dispositivo" : "Archivos de esta PC"} onKeyDown={key} onContextMenu={e => context(e)} onPointerDown={e => e.target === e.currentTarget && setPicked(new Set())}
+      <div ref={box} tabIndex={0} role="listbox" aria-multiselectable aria-label={remote ? (side === "remote" ? "Archivos del dispositivo" : "Archivos del otro dispositivo") : "Archivos de esta PC"} onKeyDown={key} onContextMenu={e => context(e)} onPointerDown={e => e.target === e.currentTarget && setPicked(new Set())}
         className="relative min-h-0 flex-1 overflow-x-hidden overflow-y-auto outline-none focus-visible:outline-none">
         <div key={path} className={props.way === "back" ? "animate-back" : "animate-ahead"} onPointerDown={e => e.target === e.currentTarget && setPicked(new Set())}>
         {error ? (
           <div className="grid place-items-center gap-3 px-6 py-10 text-center"><p className="text-[13px] text-muted">{error}</p><Button size="sm" icon={<RefreshCw />} onClick={props.onRefresh}>Reintentar</Button></div>
         ) : loading && !entries.length ? <Loading /> : !rows.length ? (
-          <p className="pointer-events-none px-6 py-10 text-center text-[13px] text-muted">{filter ? "Nada coincide con la búsqueda." : remote ? "Carpeta vacía. Arrastrá archivos acá para subirlos." : "Carpeta vacía."}</p>
+          <p className="pointer-events-none px-6 py-10 text-center text-[13px] text-muted">{filter ? "Nada coincide con la búsqueda." : remote ? "Carpeta vacía. Arrastrá archivos acá para traerlos." : "Carpeta vacía."}</p>
         ) : (
           <div style={{ height: rows.length * ROW }} className="relative" onPointerDown={e => e.target === e.currentTarget && setPicked(new Set())}>
             {visible.map((e, i) => {
@@ -278,7 +278,7 @@ export const Pane = forwardRef<PaneHandle, Props>(function Pane(props, ref) {
           </span>
         )}
         {remote && space === null && <span className="hidden shrink-0 text-subtle @min-[400px]:block" title="Este servidor no tiene forma de decir cuánto espacio le queda">Sin dato de espacio</span>}
-        {selected.length > 0 && <button type="button" onClick={() => props.onSend(selected)} className="flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 font-medium text-accent hover:bg-hover">{remote ? <><ArrowDown className="size-3.5" />Bajar</> : <><ArrowUp className="size-3.5" />Subir</>}</button>}
+        {selected.length > 0 && <button type="button" title={props.sending.hint} onClick={() => props.onSend(selected)} className="flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 font-medium text-accent hover:bg-hover [&_svg]:size-3.5">{props.sending.icon}{props.sending.text}</button>}
       </footer>
       {menu && (
         <div role="menu" style={{ left: menu.x, top: menu.y }} onPointerDown={e => e.stopPropagation()} className="fixed z-50 w-60 origin-top-left animate-pop rounded-xl border border-line-strong bg-raised p-1 shadow-2xl">
