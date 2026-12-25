@@ -132,6 +132,7 @@ pub async fn handle(app: Arc<App>, cmd: &str, a: Value) -> Res<Value> {
         "sizes" => { app.sizes(&arg::<String>(&a, "id")?, arg(&a, "local")?, &arg::<String>(&a, "path")?, arg(&a, "names")?, arg(&a, "scan")?).await?; Value::Null }
         "mkdir" => { local::mkdir(&arg::<String>(&a, "dir")?, &arg::<String>(&a, "name")?)?; Value::Null }
         "rename" => { local::rename(&arg::<String>(&a, "path")?, &arg::<String>(&a, "name")?)?; Value::Null }
+        "move" => { let p: Vec<String> = arg(&a, "paths")?; let dir: String = arg(&a, "dir")?; app.free(None, &p)?; block(move || local::relocate(&p, &dir)).await?; Value::Null }
         "trash" => { let p: Vec<String> = arg(&a, "paths")?; block(move || local::trash(&p)).await?; Value::Null }
         "reveal" => { local::reveal(&arg::<String>(&a, "path")?)?; Value::Null }
 

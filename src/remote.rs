@@ -15,6 +15,8 @@ pub enum Op {
     List { path: String },
     Mkdir { path: String },
     Rename { from: String, to: String },
+    /// Lleva archivos o carpetas a otra carpeta del mismo equipo, sin volver a transferirlos.
+    Move { paths: Vec<String>, dir: String },
     Remove { paths: Vec<Target> },
     Chmod { paths: Vec<String>, mode: u32 },
 }
@@ -88,6 +90,23 @@ impl Client {
                 let (dir, name) = split(to);
                 if !from.eq_ignore_ascii_case(to) && self.list(dir).await?.iter().any(|e| e.name == name) { return Err("Ya existe algo con ese nombre.".into()); }
                 self.rename(from, to).await?
+            }
+            Op::Move { paths, dir } => {
+                // Se revisa todo antes de tocar nada. Muchas consolas usan discos que no distinguen mayúsculas.
+                let there: Vec<String> = self.list(dir).await?.into_iter().map(|e| e.name.to_lowercase()).collect();
+                for p in paths {
+                    let name = split(p).1;
+                    if name.is_empty() { return Err("No se puede mover la carpeta raíz.".into()); }
+                    if format!("{}/", dir.trim_end_matches('/')).starts_with(&format!("{p}/")) { return Err("No se puede mover una carpeta adentro de sí misma.".into()); }
+                    if there.contains(&name.to_lowercase()) { return Err(format!("En esa carpeta ya hay algo que se llama «{name}».").into()); }
+                }
+                for p in paths {
+                    let name = split(p).1;
+                    self.rename(p, &join(dir, name)).await.map_err(|e| match e {
+                        Fail::Msg(m) => Fail::Msg(format!("El dispositivo no pudo mover «{name}». Si la otra carpeta está en otro disco (por ejemplo, un USB), hay que bajarlo y volver a subirlo ahí. {m}")),
+                        e => e,
+                    })?;
+                }
             }
             Op::Remove { paths } => for t in paths {
                 if t.path.trim_matches('/').is_empty() { return Err("No se puede borrar la carpeta raíz.".into()); }

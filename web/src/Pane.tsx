@@ -1,4 +1,4 @@
-import { ArrowDown, ArrowUp, ChevronRight, CornerLeftUp, File, FileArchive, FileCode, FileImage, FileMusic, FileText, FileVideo, Folder, FolderPlus, HardDrive, Package, RefreshCw, Search, Star, X, type LucideIcon } from "lucide-react";
+import { ArrowDown, ArrowUp, ChevronRight, CornerLeftUp, File, FileArchive, FileCode, FileImage, FileMusic, FileText, FileVideo, Folder, FolderInput, FolderPlus, HardDrive, Package, RefreshCw, Search, Star, X, type LucideIcon } from "lucide-react";
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode } from "react";
 import type { Entry } from "./api";
 import { fmtDate } from "./dialogs";
@@ -20,6 +20,8 @@ type Props = {
   sizes: Map<string, Size>; /** `null`: el equipo no lo informa. */ space?: Space | null;
   drives?: string[]; favorites: string[]; onFavorite: (path: string) => void; dropping: boolean; onOpen: (path: string) => void; onStep: (n: 1 | -1) => void; way?: Way; onRefresh: () => void; onFile: (e: Entry) => void; onUp: () => void; canUp: boolean;
   onNewFolder: () => void; onDelete: (e: Entry[]) => void; onRename: (e: Entry) => void; onSend: (e: Entry[]) => void; menu: (e: Entry[]) => MenuItem[]; onDrag: (e: Entry[], ev: PointerEvent) => void;
+  /** Carpeta de este panel sobre la que se está por soltar. */ over?: string | null; /** Lo elegido para mover, hasta que se diga a dónde. */ moving?: { dir: string; names: string[] } | null;
+  onMove: (e: Entry[]) => void; onMoveHere: () => void; onMoveCancel: () => void;
 };
 
 const EXT: [RegExp, LucideIcon, string][] = [
@@ -48,7 +50,7 @@ function FolderSize({ s }: { s?: Size }) {
 
 /** Nombre corto de una carpeta: lo último de la ruta. */
 export const folderName = (path: string) => path.split(/[\\/]/).filter(Boolean).pop() ?? "/";
-const same = (a: string, b: string) => { const plain = (p: string) => p.replace(/(.)[\\/]+$/, "$1"); return a.includes("\\") ? plain(a).toLowerCase() === plain(b).toLowerCase() : plain(a) === plain(b); };
+export const same = (a: string, b: string) => { const plain = (p: string) => p.replace(/(.)[\\/]+$/, "$1"); return a.includes("\\") ? plain(a).toLowerCase() === plain(b).toLowerCase() : plain(a) === plain(b); };
 /** Agrega o quita una carpeta de la lista. */
 export const toggleFolder = (list: string[], path: string) => (list.some(f => same(f, path)) ? list.filter(f => !same(f, path)) : [...list, path]);
 
@@ -114,7 +116,9 @@ export const Pane = forwardRef<PaneHandle, Props>(function Pane(props, ref) {
     if (ev.ctrlKey) setPicked(p => { const n = new Set(p); if (!n.delete(name)) n.add(name); return n; });
     else setPicked(new Set([name]));
   };
-  const enter = (e: Entry) => (e.dir ? props.onOpen(side === "local" ? path.replace(/\\?$/, "\\") + e.name : path.replace(/\/?$/, "/") + e.name) : props.onFile(e));
+  const full = (name: string) => (side === "local" ? path.replace(/\\?$/, "\\") : path.replace(/\/?$/, "/")) + name;
+  const aimed = (to: string) => !!props.over && same(props.over, to) && "bg-primary/30 text-fg ring-1 ring-primary ring-inset";
+  const enter = (e: Entry) => (e.dir ? props.onOpen(full(e.name)) : props.onFile(e));
 
   const press = (e: Entry, ev: PointerEvent) => {
     if (ev.button !== 0) return;
@@ -154,10 +158,12 @@ export const Pane = forwardRef<PaneHandle, Props>(function Pane(props, ref) {
       ArrowDown: () => go(i + 1), ArrowUp: () => go(i < 0 ? 0 : i - 1), PageDown: () => go(i + page), PageUp: () => go(i - page), Home: () => go(0), End: () => go(rows.length - 1),
       Enter: () => { if (selected.length === 1) enter(selected[0]); else if (selected.length) props.onSend(selected); },
       Backspace: () => props.canUp && props.onUp(), F5: props.onRefresh, Delete: () => selected.length && props.onDelete(selected),
-      F2: () => selected.length === 1 && props.onRename(selected[0]), F7: props.onNewFolder, Escape: () => { setPicked(new Set()); setFilter(""); setFiltering(false); },
+      F2: () => selected.length === 1 && props.onRename(selected[0]), F7: props.onNewFolder, Escape: () => { props.onMoveCancel(); setPicked(new Set()); setFilter(""); setFiltering(false); },
     };
     if (ev.ctrlKey && ev.key.toLowerCase() === "a") { ev.preventDefault(); return setPicked(new Set(rows.map(r => r.name))); }
     if (ev.ctrlKey && ev.key.toLowerCase() === "f") { ev.preventDefault(); return setFiltering(true); }
+    if (ev.ctrlKey && ev.key.toLowerCase() === "x" && selected.length) { ev.preventDefault(); return props.onMove(selected); }
+    if (ev.ctrlKey && ev.key.toLowerCase() === "v" && props.moving) { ev.preventDefault(); return props.onMoveHere(); }
     if (ev.ctrlKey && ev.key.toLowerCase() === "l") { ev.preventDefault(); return setEditing(path); }
     if (ev.altKey && (ev.key === "ArrowLeft" || ev.key === "ArrowRight")) { ev.preventDefault(); return props.onStep(ev.key === "ArrowLeft" ? -1 : 1); }
     if (keys[ev.key]) { ev.preventDefault(); return keys[ev.key](); }
@@ -177,6 +183,9 @@ export const Pane = forwardRef<PaneHandle, Props>(function Pane(props, ref) {
   const known = counted.every(e => !e.dir || e.link || sizes.get(e.name)?.done);
   const used = space?.total ? 1 - space.free / space.total : 0;
   const remote = side === "remote";
+  const trailTo = crumbs(path, !remote);
+  const above = trailTo[trailTo.length - 2]?.path;
+  const taken = props.moving && same(props.moving.dir, path) ? props.moving.names : [];
   const cols = cn("grid-cols-[minmax(0,1fr)_72px] @min-[400px]:grid-cols-[minmax(0,1fr)_78px_100px]", remote && "@min-[470px]:grid-cols-[minmax(0,1fr)_78px_100px_38px]");
   const wide = "hidden @min-[400px]:block";
   const widest = "hidden @min-[470px]:block";
@@ -190,11 +199,11 @@ export const Pane = forwardRef<PaneHandle, Props>(function Pane(props, ref) {
     <section data-pane={side} className={cn("@container relative flex min-w-0 flex-1 flex-col overflow-hidden rounded-xl border bg-surface transition-[border-color,box-shadow] duration-200", props.dropping && "border-primary ring-2 ring-primary/40")}>
       <header className="flex h-11 shrink-0 items-center gap-1.5 border-b px-2.5">
         <span className="flex min-w-0 shrink-0 items-center gap-2 pr-1 text-[13px] font-semibold">{props.title}</span>
-        <Button size="icon" variant="ghost" className="size-7" title="Subir un nivel (Retroceso)" aria-label="Subir un nivel" disabled={!props.canUp} onClick={props.onUp}><CornerLeftUp /></Button>
+        <Button size="icon" variant="ghost" data-drop={above} className={cn("size-7", above && aimed(above))} title="Subir un nivel (Retroceso)" aria-label="Subir un nivel" disabled={!props.canUp} onClick={props.onUp}><CornerLeftUp /></Button>
         {editing === null ? (
           <div ref={trail} className="no-bar flex h-7 min-w-0 flex-1 cursor-text items-center overflow-x-auto rounded-md bg-rail px-1.5 text-[12.5px]" onClick={e => e.target === e.currentTarget && setEditing(path)} title="Clic para escribir la carpeta (Ctrl+L)">
-            {crumbs(path, !remote).map((c, i, all) => (
-              <span key={c.path} className="flex shrink-0 items-center">{i > (remote ? 1 : 0) && <ChevronRight className="size-3 text-subtle" />}<button type="button" onClick={() => props.onOpen(c.path)} className={cn("rounded px-1 py-0.5 whitespace-pre hover:bg-hover", i === all.length - 1 ? "text-fg" : "text-muted")}>{c.name}</button></span>
+            {trailTo.map((c, i, all) => (
+              <span key={c.path} className="flex shrink-0 items-center">{i > (remote ? 1 : 0) && <ChevronRight className="size-3 text-subtle" />}<button type="button" data-drop={c.path} onClick={() => props.onOpen(c.path)} className={cn("rounded px-1 py-0.5 whitespace-pre hover:bg-hover", i === all.length - 1 ? "text-fg" : "text-muted", aimed(c.path))}>{c.name}</button></span>
             ))}
           </div>
         ) : (
@@ -210,14 +219,22 @@ export const Pane = forwardRef<PaneHandle, Props>(function Pane(props, ref) {
       </header>
       {props.drives && props.drives.length > 1 && (
         <nav aria-label="Discos" className="no-bar flex shrink-0 gap-1 overflow-x-auto border-b px-2.5 py-1.5">{props.drives.map(d => (
-          <button key={d} type="button" onClick={() => props.onOpen(d)} className={cn("flex shrink-0 items-center gap-1 rounded-md px-2 py-0.5 text-[12px] text-muted hover:bg-hover hover:text-fg", path.toUpperCase().startsWith(d) && "bg-raised text-fg")}><HardDrive className="size-3" />{d.slice(0, 2)}</button>
+          <button key={d} type="button" data-drop={d} onClick={() => props.onOpen(d)} className={cn("flex shrink-0 items-center gap-1 rounded-md px-2 py-0.5 text-[12px] text-muted hover:bg-hover hover:text-fg", path.toUpperCase().startsWith(d) && "bg-raised text-fg", aimed(d))}><HardDrive className="size-3" />{d.slice(0, 2)}</button>
         ))}</nav>
       )}
       {props.favorites.length > 0 && (
         <nav aria-label="Carpetas favoritas" className="flex max-h-17 shrink-0 flex-wrap gap-1 overflow-y-auto border-b px-2.5 py-1.5">
           <Star className="mt-1 mr-0.5 size-3.5 shrink-0 fill-current text-warn" />
-          {props.favorites.map(f => <button key={f} type="button" title={f} onClick={() => props.onOpen(f)} className={cn("max-w-44 shrink-0 truncate rounded-md px-2 py-0.5 text-[12px] text-muted hover:bg-hover hover:text-fg", same(f, path) && "bg-raised text-fg")}>{folderName(f)}</button>)}
+          {props.favorites.map(f => <button key={f} type="button" data-drop={f} title={f} onClick={() => props.onOpen(f)} className={cn("max-w-44 shrink-0 truncate rounded-md px-2 py-0.5 text-[12px] text-muted hover:bg-hover hover:text-fg", same(f, path) && "bg-raised text-fg", aimed(f))}>{folderName(f)}</button>)}
         </nav>
+      )}
+      {props.moving && (
+        <div className="flex shrink-0 animate-enter items-center gap-2 border-b bg-primary/12 px-3 py-1.5 text-[12.5px]">
+          <FolderInput className="size-4 shrink-0 text-accent" />
+          <span className="min-w-0 flex-1 truncate" title={props.moving.names.join("\n")}>{taken.length ? "Entrá a la carpeta donde lo querés." : <>Mover {props.moving.names.length === 1 ? `«${props.moving.names[0]}»` : plural(props.moving.names.length, "elemento", "elementos")} a esta carpeta</>}</span>
+          <Button size="sm" variant="primary" disabled={!!taken.length || loading} title="Mover acá (Ctrl+V)" onClick={props.onMoveHere}>Mover acá</Button>
+          <Button size="sm" variant="ghost" onClick={props.onMoveCancel}>Cancelar</Button>
+        </div>
       )}
       {filtering && (
         <div className="flex shrink-0 animate-enter items-center gap-2 border-b px-3 py-1.5"><Search className="size-3.5 text-subtle" /><input autoFocus aria-label="Buscar en esta carpeta" placeholder="Buscar en esta carpeta" value={filter} onChange={e => setFilter(e.target.value)} onKeyDown={e => { if (e.key === "Escape") { setFiltering(false); setFilter(""); box.current?.focus(); } if (e.key === "Enter" || e.key === "ArrowDown") { e.preventDefault(); box.current?.focus(); } }} className="h-6 min-w-0 flex-1 bg-transparent text-[13px] outline-none select-text placeholder:text-subtle" />
@@ -239,8 +256,8 @@ export const Pane = forwardRef<PaneHandle, Props>(function Pane(props, ref) {
               const on = picked.has(e.name);
               const mark = marks?.get(e.name);
               return (
-                <div key={e.name} role="option" aria-selected={on} style={{ top: (first + i) * ROW, height: ROW }} onPointerDown={ev => press(e, ev)} onDoubleClick={() => enter(e)} onContextMenu={ev => { ev.stopPropagation(); context(ev, e); }}
-                  className={cn("absolute inset-x-1 grid items-center gap-2 rounded-md px-2 text-[13px] transition-[background-color,opacity] duration-100", cols, on ? "bg-primary/22" : "hover:bg-raised", cursor === e.name && "ring-1 ring-primary/50 ring-inset", loading && "opacity-60")}>
+                <div key={e.name} role="option" aria-selected={on} data-drop={e.dir ? full(e.name) : undefined} style={{ top: (first + i) * ROW, height: ROW }} onPointerDown={ev => press(e, ev)} onDoubleClick={() => enter(e)} onContextMenu={ev => { ev.stopPropagation(); context(ev, e); }}
+                  className={cn("absolute inset-x-1 grid items-center gap-2 rounded-md px-2 text-[13px] transition-[background-color,opacity] duration-100", cols, on ? "bg-primary/22" : "hover:bg-raised", cursor === e.name && "ring-1 ring-primary/50 ring-inset", (loading || taken.includes(e.name)) && "opacity-60", e.dir && aimed(full(e.name)))}>
                   <span className="flex min-w-0 items-center gap-2"><FileIcon e={e} /><span className="truncate whitespace-pre" title={e.name.length > 30 ? e.name : undefined}>{e.name}</span>{e.link && <span className="shrink-0 text-[11px] text-subtle">enlace</span>}{mark && <i title={MARK[mark].text} className={cn("size-2 shrink-0 rounded-full", MARK[mark].cls)} />}</span>
                   <span className="text-right text-[12.5px] whitespace-nowrap text-muted tabular-nums">{e.dir ? <FolderSize s={sizes.get(e.name)} /> : fmtBytes(e.size)}</span>
                   <span className={cn("truncate text-[12.5px] text-muted tabular-nums", wide)}>{fmtDate(e.mtime)}</span>

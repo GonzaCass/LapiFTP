@@ -73,6 +73,46 @@ pub fn rename(path: &str, name: &str) -> Res<()> {
     if !same && to.exists() { return Err("Ya existe algo con ese nombre.".into()); }
     Ok(std::fs::rename(from, to)?)
 }
+/// Lleva archivos o carpetas a otra carpeta. Entre discos distintos los copia Windows, con su ventana de avance.
+pub fn relocate(paths: &[String], dir: &str) -> Res<()> {
+    let to = Path::new(dir);
+    if !to.is_dir() { return Err("Esa carpeta ya no existe.".into()); }
+    let lower = |p: &Path| PathBuf::from(p.to_string_lossy().to_lowercase());
+    let mut list = vec![];
+    for p in paths {
+        let from = Path::new(p);
+        let Some(name) = from.file_name() else { return Err("No se puede mover un disco entero.".into()) };
+        if lower(to).starts_with(lower(from)) { return Err("No se puede mover una carpeta adentro de sí misma.".into()); }
+        if to.join(name).symlink_metadata().is_ok() { return Err(format!("En esa carpeta ya hay algo que se llama «{}».", name.to_string_lossy()).into()); }
+        list.push((from, to.join(name)));
+    }
+    let disk = |p: &Path| p.components().next().map(|c| c.as_os_str().to_ascii_lowercase());
+    for (from, target) in list {
+        if disk(from) == disk(to) { std::fs::rename(from, target)?; } else { shell_move(from, to)?; }
+    }
+    Ok(())
+}
+fn shell_move(from: &Path, dir: &Path) -> Res<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::{System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED}, UI::Shell::{SHFileOperationW, FO_MOVE, SHFILEOPSTRUCTW}};
+    // Las listas de esta función terminan con dos ceros.
+    let wide = |p: &Path| p.as_os_str().encode_wide().chain([0, 0]).collect::<Vec<u16>>();
+    let (a, b) = (wide(from), wide(dir));
+    let mut op: SHFILEOPSTRUCTW = unsafe { std::mem::zeroed() };
+    op.wFunc = FO_MOVE;
+    op.pFrom = a.as_ptr();
+    op.pTo = b.as_ptr();
+    let code = unsafe {
+        let com = CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED as u32) >= 0;
+        let code = SHFileOperationW(&mut op);
+        if com { CoUninitialize(); }
+        code
+    };
+    let stopped = op.fAnyOperationsAborted != 0;
+    if stopped { return Err("Se canceló. Puede haber quedado una parte en cada carpeta.".into()); }
+    if code != 0 { return Err("Windows no pudo moverlo. ¿Hay algún archivo abierto?".into()); }
+    Ok(())
+}
 pub fn trash(paths: &[String]) -> Res<()> { trash::delete_all(paths).map_err(|_| "No se pudo mandar a la papelera. ¿Hay algún archivo abierto?".into()) }
 
 pub fn reveal(path: &str) -> Res<()> {
@@ -89,4 +129,24 @@ pub fn edit(path: &Path, editor: &str) -> Res<()> {
     let editor = if editor.trim().is_empty() { "notepad.exe" } else { editor };
     Command::new(editor).arg(path).spawn().map_err(|_| "No se pudo abrir el editor. Revisalo en Ajustes.")?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn relocate_checks_first() {
+        let t = tempfile::tempdir().unwrap();
+        let p = |s: &str| t.path().join(s).to_string_lossy().into_owned();
+        for d in ["a/dentro", "b"] { std::fs::create_dir_all(p(d)).unwrap(); }
+        for f in ["uno.txt", "dos.txt", "b/DOS.txt"] { std::fs::write(p(f), f).unwrap(); }
+        assert!(relocate(&[p("a")], &p("a/dentro")).is_err());
+        assert!(relocate(&[p("uno.txt"), p("dos.txt")], &p("b")).is_err());
+        assert!(Path::new(&p("uno.txt")).exists(), "si uno choca no se mueve ninguno");
+        relocate(&[p("uno.txt"), p("a")], &p("b")).unwrap();
+        assert_eq!(std::fs::read_to_string(p("b/uno.txt")).unwrap(), "uno.txt");
+        assert!(Path::new(&p("b/a/dentro")).is_dir() && !Path::new(&p("a")).exists());
+        shell_move(Path::new(&p("b/a")), t.path()).unwrap();
+        assert!(Path::new(&p("a/dentro")).is_dir() && !Path::new(&p("b/a")).exists());
+    }
 }

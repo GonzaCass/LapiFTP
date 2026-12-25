@@ -36,6 +36,10 @@ class Avbl(FTPHandler):
     proto_cmds = {**FTPHandler.proto_cmds, "AVBL": dict(perm="l", auth=True, arg=None, help="AVBL")}
     def __init__(self, *a, **k): super().__init__(*a, **k); self._extra_feats = [*self._extra_feats, "AVBL"]
     def ftp_AVBL(self, line): self.respond("213 123456789")
+    # Lo que está en «usb» es otro disco: como en una consola, no se puede mover ahí sin copiar.
+    def ftp_RNTO(self, path):
+        if "usb" in path.replace(os.sep, "/").split("/"): self._rnfr = None; return self.respond("550 Cross-device link.")
+        return super().ftp_RNTO(path)
 ftp(2121, Avbl)
 class Webman(FTPHandler):
     def respond(self, resp, *a, **k): super().respond("226 [/dev_hdd0] [ 120.5 GB free CPU: 60C]" if resp.startswith("226 Transfer") else resp, *a, **k)

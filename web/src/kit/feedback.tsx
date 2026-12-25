@@ -13,13 +13,14 @@ function store<T>(initial: T) {
   };
 }
 
-type Toast = { id: number; text: string; kind: "ok" | "err" };
+type Action = { label: string; run: () => void };
+type Toast = { id: number; text: string; kind: "ok" | "err"; action?: Action };
 const toasts = store<Toast[]>([]);
 let nextId = 1;
-export function toast(text: string, kind: "ok" | "err" = "ok") {
+export function toast(text: string, kind: "ok" | "err" = "ok", action?: Action) {
   const id = nextId++;
-  toasts.set([...toasts.get(), { id, text, kind }].slice(-4));
-  setTimeout(() => toasts.set(toasts.get().filter(t => t.id !== id)), kind === "err" ? 6000 : 3800);
+  toasts.set([...toasts.get().filter(t => !action || !t.action), { id, text, kind, action }].slice(-4));
+  setTimeout(() => toasts.set(toasts.get().filter(t => t.id !== id)), action ? 8000 : kind === "err" ? 6000 : 3800);
 }
 export const toastError = (e: unknown) => toast(errText(e), "err");
 
@@ -45,6 +46,7 @@ export function Feedback({ className }: { className?: string }) {
           <div key={t.id} className="flex max-w-md animate-enter items-start gap-2.5 rounded-xl border border-line-strong bg-raised px-3.5 py-2.5 text-[13px] shadow-xl">
             {t.kind === "ok" ? <CircleCheck className="mt-px size-4 shrink-0 text-ok" /> : <CircleAlert className="mt-px size-4 shrink-0 text-bad" />}
             <span className={cn("min-w-0 break-words")}>{t.text}</span>
+            {t.action && <button type="button" onClick={() => { toasts.set(toasts.get().filter(x => x.id !== t.id)); t.action!.run(); }} className="pointer-events-auto shrink-0 font-medium text-accent hover:underline">{t.action.label}</button>}
           </div>
         ))}
       </div>

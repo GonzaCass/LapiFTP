@@ -239,7 +239,17 @@ impl App {
     }
     pub fn connected(&self) -> Vec<String> { self.sessions.lock().unwrap().keys().cloned().collect() }
 
+    /// Falla si algo de `paths` (del dispositivo `site`, o de esta PC) todavía se está transfiriendo.
+    pub fn free(&self, site: Option<&str>, paths: &[String]) -> Res<()> {
+        let busy = self.queue.lock().unwrap().jobs.iter().filter(|j| matches!(j.state, State::Waiting | State::Running | State::Ask) && site.is_none_or(|s| s == j.site)).any(|j| {
+            paths.iter().any(|p| if site.is_some() { j.remote == *p || j.remote.starts_with(&format!("{p}/")) } else { j.local.starts_with(p) })
+        });
+        if busy { return Err("Todavía se está transfiriendo. Esperá a que termine o cancelalo, y después movelo.".into()); }
+        Ok(())
+    }
+
     pub async fn op(self: &Arc<Self>, id: &str, op: Op) -> Res<Vec<Entry>> {
+        if let Op::Move { paths, .. } = &op { self.free(Some(id), paths)?; }
         let s = self.session(id)?;
         let mut g = s.client.clone().lock_owned().await;
         let fresh = self.reopen(&s, &mut g).await?;
@@ -904,6 +914,16 @@ mod live {
         op(Op::Rename { from: "/prueba/ñandú y más/vacio.txt".into(), to: "/prueba/movido.txt".into() }).await.unwrap();
         op(Op::Mkdir { path: "/prueba/x".into() }).await.unwrap();
         assert!(op(Op::Rename { from: "/prueba/x".into(), to: "/prueba/movido.txt".into() }).await.is_err());
+        let mv = |paths: &[&str], dir: &str| op(Op::Move { paths: paths.iter().map(|p| p.to_string()).collect(), dir: dir.into() });
+        mv(&["/prueba/ñandú y más", "/prueba/movido.txt"], "/prueba/x").await.unwrap();
+        assert_eq!(r.ls(&id, "/prueba/x").await, ["movido.txt", "ñandú y más"]);
+        assert_eq!(std::fs::read(server.join("prueba/x/ñandú y más/grande.bin")).unwrap(), big);
+        assert!(mv(&["/prueba/x"], "/prueba/x/ñandú y más").await.is_err());
+        std::fs::write(server.join("prueba/movido.txt"), "otro").unwrap();
+        assert!(mv(&["/prueba/x/ñandú y más", "/prueba/x/movido.txt"], "/prueba").await.is_err());
+        assert_eq!(r.ls(&id, "/prueba/x").await, ["movido.txt", "ñandú y más"], "si uno choca no se mueve ninguno");
+        std::fs::remove_file(server.join("prueba/movido.txt")).unwrap();
+        mv(&["/prueba/x/ñandú y más", "/prueba/x/movido.txt"], "/prueba").await.unwrap();
         assert!(op(Op::List { path: "/no-existe".into() }).await.is_err());
         assert!(op(Op::Remove { paths: vec![crate::remote::Target { path: "/".into(), dir: true }] }).await.is_err());
         assert_eq!(r.ls(&id, "/prueba").await, ["movido.txt", "x", "ñandú y más"]);
