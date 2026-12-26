@@ -1156,6 +1156,29 @@ mod live {
         match r.app.connect(site(2222, Protocol::Sftp), Some("prueba".into())).await { Err(Fail::Trust(t)) => assert_eq!(t.previous.as_deref(), Some("SHA256:otra")), o => panic!("{o:?}") }
     }
 
+    /// Un comando opcional que el servidor no tiene no se muestra como error ni se vuelve a pedir.
+    #[tokio::test(flavor = "multi_thread")] #[ignore]
+    async fn no_mdtm() {
+        let mut r = rig();
+        let said: Arc<Mutex<Vec<String>>> = Default::default();
+        let keep = said.clone();
+        r.app = App::new(Store::load(r.tmp.path().join("cfg2")), Arc::new(move |n, v| if n == "log" { let l = format!("{} {}", v["kind"].as_str().unwrap(), v["text"].as_str().unwrap()); println!("{l}"); keep.lock().unwrap().push(l); }));
+        r.app.start();
+        r.open(Site { id: "m".into(), single_connection: true, ..site(2127, Protocol::Auto) }).await;
+        let from = r.tmp.path().join("eboot.bin");
+        for round in 0..3u8 {
+            let data = vec![round; 300_000];
+            std::fs::write(&from, &data).unwrap();
+            r.app.enqueue("m", true, vec![Item { path: from.to_string_lossy().into_owned(), dir: false, size: 0, mtime: None }], "/", Some("overwrite".into())).unwrap();
+            assert_eq!(r.wait().await["errors"], 0);
+            assert_eq!(std::fs::read(r.root.join("2127/eboot.bin")).unwrap(), data);
+        }
+        let said = said.lock().unwrap();
+        let bad: Vec<_> = said.iter().filter(|l| l.starts_with("< 5")).collect();
+        assert!(bad.is_empty(), "{bad:?}");
+        assert_eq!(said.iter().filter(|l| l.starts_with("> MDTM")).count(), 1);
+    }
+
     #[tokio::test(flavor = "multi_thread")] #[ignore]
     async fn pause_and_cancel() {
         let r = rig();

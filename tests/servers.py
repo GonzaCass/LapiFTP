@@ -1,4 +1,4 @@
-"""Servidores de prueba locales: FTP (2121), FTP raro sin MLSD ni SIZE (2122), FTPS explícito (2123), FTPS implícito (2124), FTP que cuenta lo libre como webMAN (2126) y SFTP (2222).
+"""Servidores de prueba locales: FTP (2121), FTP raro sin MLSD ni SIZE (2122), FTPS explícito (2123), FTPS implícito (2124), FTP que cuenta lo libre como webMAN (2126), FTP sin MDTM como una PS5 (2127) y SFTP (2222).
 Uso: python servers.py CARPETA   (usuario «lapi», contraseña «prueba»; necesita pyftpdlib, pyopenssl y paramiko)"""
 import os, socket, sys, threading, time
 import paramiko
@@ -47,6 +47,10 @@ ftp(2126, Webman)
 # Como una consola: sin FEAT, MLSD, SIZE, MDTM ni EPSV, y anuncia una IP equivocada en PASV.
 few = {k: v for k, v in FTPHandler.proto_cmds.items() if k not in ("FEAT", "MLSD", "MLST", "SIZE", "MDTM", "EPSV", "OPTS", "MFMT")}
 ftp(2122, FTPHandler, proto_cmds=few, masquerade_address="10.99.99.99")
+# Como el FTP de una PS5: tiene SIZE pero no MDTM, y contesta 502 a lo que no conoce.
+class Ps5(FTPHandler):
+    def respond(self, resp, *a, **k): super().respond("502 Command not recognized" if resp.startswith("500 ") else resp, *a, **k)
+ftp(2127, Ps5, proto_cmds={k: v for k, v in FTPHandler.proto_cmds.items() if k not in ("FEAT", "MLSD", "MLST", "MDTM", "EPSV", "OPTS", "MFMT", "NOOP")})
 ftp(2123, TLS_FTPHandler, certfile=pem, tls_control_required=True, tls_data_required=True)
 # TLS implícito: un túnel delante de un FTP común.
 import asyncio, ssl

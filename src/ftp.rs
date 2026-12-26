@@ -30,6 +30,11 @@ pub struct Ftp {
     log: Log,
     /// El servidor tiene el comando AVBL (espacio libre).
     avbl: bool,
+    /// Los comandos SIZE y MDTM no son obligatorios: muchas consolas no los tienen.
+    size: bool,
+    mdtm: bool,
+    /// Pregunta opcional en curso: si el servidor dice que no, se anota esto en vez de un error.
+    soft: Option<&'static str>,
     /// Lo libre que dijo el último listado, como «[ 120.5 GB free]» en las PS3 con webMAN.
     told: Option<u64>,
     pub quiet: bool,
@@ -49,14 +54,14 @@ impl Ftp {
         let io = match (&tls, site.protocol) { (Some(t), Protocol::Ftps) => t.wrap(sock).await?, _ => Io::Plain(sock) };
         let mut c = Self {
             io, buf: vec![], tls: None, protect: false, peer, local, active: site.active_mode, epsv_broken: false, mlsd: false,
-            latin: site.encoding == "latin1", auto_encoding: site.encoding == "auto", log, avbl: false, told: None, quiet: false, dirty: false,
+            latin: site.encoding == "latin1", auto_encoding: site.encoding == "auto", log, avbl: false, size: true, mdtm: true, soft: None, told: None, quiet: false, dirty: false,
         };
         let (code, text) = c.reply().await?;
         if code != 220 { return Err(Fail::Msg(format!("El servidor no aceptó la conexión: {}", last(&text)))); }
         match site.protocol {
             Protocol::Ftps => c.tls = tls,
             Protocol::Auto | Protocol::Ftpes => {
-                let (code, text) = c.cmd("AUTH TLS").await?;
+                let (code, text) = if site.protocol == Protocol::Auto { c.ask("AUTH TLS", "").await? } else { c.cmd("AUTH TLS").await? };
                 if code == 234 {
                     if !c.buf.is_empty() { return Err("El servidor mandó datos antes de cifrar la conexión. Se cortó por seguridad.".into()); }
                     let t = tls.unwrap();
@@ -84,12 +89,12 @@ impl Ftp {
             c.protect = c.cmd("PROT P").await?.0 == 200;
             if !c.protect { (c.log)('i', "El servidor no cifra los archivos, solo los comandos"); }
         }
-        let (code, feat) = c.cmd("FEAT").await?;
+        let (code, feat) = c.ask("FEAT", "El servidor no informa sus funciones: se usan las básicas").await?;
         if code == 211 {
             let feat = feat.to_ascii_uppercase();
             c.mlsd = feat.lines().any(|l| l.trim().starts_with("MLST") || l.trim() == "MLSD");
             c.avbl = feat.lines().any(|l| l.trim() == "AVBL" || l.trim().starts_with("AVBL "));
-            if feat.contains("UTF8") && site.encoding != "latin1" { c.cmd("OPTS UTF8 ON").await?; c.auto_encoding &= false; }
+            if feat.contains("UTF8") && site.encoding != "latin1" { c.ask("OPTS UTF8 ON", "").await?; c.auto_encoding &= false; }
         }
         c.cmd("TYPE I").await?;
         let home = c.pwd().await.unwrap_or_else(|_| "/".into());
@@ -119,13 +124,19 @@ impl Ftp {
         let first = self.line().await?;
         let code: u16 = first.get(..3).and_then(|c| c.parse().ok()).filter(|c| (100..600).contains(c))
             .ok_or_else(|| Fail::Lost("La respuesta del servidor no parece FTP. Revisá el protocolo y el puerto.".into()))?;
-        if !self.quiet { (self.log)('<', &first); }
+        let soft = self.soft.filter(|_| code >= 500);
+        match soft {
+            _ if self.quiet => {}
+            Some("") => {}
+            Some(note) => (self.log)('i', note),
+            None => (self.log)('<', &first),
+        }
         let mut text = first.clone();
         if first.as_bytes().get(3) == Some(&b'-') {
             let end = format!("{code} ");
             loop {
                 let l = self.line().await?;
-                if !self.quiet { (self.log)('<', &l); }
+                if !self.quiet && soft.is_none() { (self.log)('<', &l); }
                 text.push('\n');
                 text.push_str(&l);
                 if l.starts_with(&end) || text.len() > 256 * 1024 { break; }
@@ -153,6 +164,13 @@ impl Ftp {
         self.dirty = was || r.0 == 421;
         Ok(r)
     }
+    /// Pregunta algo que el servidor puede no saber: un «no» es normal y no se muestra como error.
+    async fn ask(&mut self, cmd: &str, note: &'static str) -> Res<(u16, String)> {
+        self.soft = Some(note);
+        let r = self.cmd(cmd).await;
+        self.soft = None;
+        r
+    }
     async fn ok(&mut self, cmd: &str) -> Res<String> {
         let (code, text) = self.cmd(cmd).await?;
         if (200..400).contains(&code) { Ok(text) } else { Err(refused(code, &text)) }
@@ -163,7 +181,7 @@ impl Ftp {
         let path = quoted(&t).unwrap_or_else(|| "/".into()).replace('\\', "/");
         Ok(if path.starts_with('/') { path } else { format!("/{path}") })
     }
-    pub async fn noop(&mut self) -> Res<()> { self.cmd("NOOP").await.map(|_| ()) }
+    pub async fn noop(&mut self) -> Res<()> { self.ask("NOOP", "").await.map(|_| ()) }
 
     async fn data(&mut self, cmd: &str, offset: u64) -> Res<Io> {
         let pending = if self.active { self.listen().await? } else { Data::Ready(self.passive().await?) };
@@ -254,7 +272,7 @@ impl Ftp {
     pub async fn space(&mut self, path: &str) -> Res<Option<Space>> {
         let only = |free| Space { free, total: None };
         if self.avbl {
-            let (code, text) = self.cmd(&format!("AVBL {path}")).await?;
+            let (code, text) = self.ask(&format!("AVBL {path}"), "").await?;
             if code == 213 { return Ok(last(&text).parse().ok().map(only)); }
             self.avbl = code != 500 && code != 502;
         }
@@ -267,11 +285,19 @@ impl Ftp {
     /// Tamaño y fecha de un archivo, o `None` si no existe.
     pub async fn stat(&mut self, path: &str) -> Res<Option<Entry>> {
         let (dir, name) = split(path);
-        let (code, text) = self.cmd(&format!("SIZE {path}")).await?;
-        if code == 213 {
-            let size = text.get(4..).and_then(|s| s.trim().parse().ok()).unwrap_or(0);
-            let (code, text) = self.cmd(&format!("MDTM {path}")).await?;
-            return Ok(Some(Entry { name: name.into(), size, mtime: (code == 213).then(|| listing::stamp(text.get(4..)?.trim())).flatten(), ..Default::default() }));
+        if self.size {
+            let (code, text) = self.ask(&format!("SIZE {path}"), "Sin respuesta directa sobre ese archivo: se busca en la carpeta").await?;
+            if code == 213 {
+                let size = text.get(4..).and_then(|s| s.trim().parse().ok()).unwrap_or(0);
+                let mut mtime = None;
+                if self.mdtm {
+                    let (code, text) = self.ask(&format!("MDTM {path}"), "El servidor no informa la fecha del archivo: se sigue sin ese dato").await?;
+                    if code == 213 { mtime = text.get(4..).and_then(|t| listing::stamp(t.trim())); }
+                    self.mdtm = code != 500 && code != 502;
+                }
+                return Ok(Some(Entry { name: name.into(), size, mtime, ..Default::default() }));
+            }
+            self.size = code != 500 && code != 502;
         }
         Ok(self.list(if dir.is_empty() { "/" } else { dir }).await?.into_iter().find(|e| e.name == name))
     }

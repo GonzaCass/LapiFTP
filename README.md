@@ -39,7 +39,7 @@ FTP, FTPS and SFTP file manager for Windows, made for people who connect to many
 
 ## Download
 
-Download `LapiFTP-Setup-0.6.0.exe` from [Releases](https://github.com/GonzaCass/LapiFTP/releases/latest). It installs for your user in `%LOCALAPPDATA%\Programs\LapiFTP` without admin rights. A portable `LapiFTP-0.6.0-portable-windows-x64.exe` is also available.
+Download `LapiFTP-Setup-0.6.1.exe` from [Releases](https://github.com/GonzaCass/LapiFTP/releases/latest). It installs for your user in `%LOCALAPPDATA%\Programs\LapiFTP` without admin rights. A portable `LapiFTP-0.6.1-portable-windows-x64.exe` is also available.
 
 **Requirements**: Windows 10 or 11 (x64) with WebView2, which ships with Windows 11 and Edge.
 
