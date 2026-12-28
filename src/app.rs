@@ -564,7 +564,7 @@ impl App {
             let sent = done.load(Relaxed);
             mark(&|j| { j.size = size; j.mtime = modified(&meta); });
             let (mut target, mut at) = (remote.clone(), 0);
-            let there = c.stat(&remote).await?;
+            let there = c.stored(&remote).await?;
             if let Some(old) = &there {
                 if old.dir { return Err("En el destino hay una carpeta con ese nombre.".into()); }
                 // Solo se continúa lo que mandó este mismo trabajo: si no llegó a salir nada, lo que hay es una versión anterior.
@@ -589,7 +589,13 @@ impl App {
             if at > 0 { use tokio::io::AsyncSeekExt; f.seek(std::io::SeekFrom::Start(at)).await?; }
             if at < size || size == 0 { c.upload(&target, at, &mut f, &meter).await?; }
             // Se comprueba lo que quedó en el servidor: algunos dicen «listo» con el disco lleno.
-            if let Some(now) = c.stat(&target).await? { if now.size != size { mark(&|j| j.partial = false); return Err(Fail::Msg(format!("Llegó incompleto: en el servidor hay {} de {} bytes.", now.size, size))); } }
+            if let Some(now) = c.stored(&target).await? { if now.size != size {
+                // Una consola que no deja apagar la traducción de ejecutables: el tamaño que dice es el del programa descifrado.
+                let path = local.clone();
+                let shown = tokio::task::spawn_blocking(move || crate::ftp::unpacked_size(&mut std::fs::File::open(path).ok()?)).await.ok().flatten();
+                if shown == Some(now.size) { self.log(&site, 'i', "Es un ejecutable de PlayStation: la consola muestra su tamaño descifrado, por eso no coincide con el de tu PC"); return Ok(Outcome::Done); }
+                mark(&|j| j.partial = false); return Err(Fail::Msg(format!("Llegó incompleto: en el servidor hay {} de {} bytes.", now.size, size)));
+            } }
             if let Some(t) = modified(&meta) { c.set_mtime(&target, t).await; }
             return Ok(Outcome::Done);
         }
@@ -693,7 +699,7 @@ impl App {
         }
         let sent = done.load(Relaxed);
         let mut at = 0;
-        if let Some(old) = dst.stat(&target).await? {
+        if let Some(old) = dst.stored(&target).await? {
             if old.dir { return Err("En el destino hay una carpeta con ese nombre.".into()); }
             if partial { if sent > 0 && old.size <= size { at = old.size; } }
             else {
@@ -749,7 +755,7 @@ impl App {
             if got != real { mark(&|j| j.partial = false); return Err(Fail::Msg(format!("La copia quedó incompleta: {got} de {real} bytes."))); }
             mark(&|j| j.size = got);
         }
-        if let Some(now) = dst.stat(&target).await? { if now.size != got { mark(&|j| j.partial = false); return Err(Fail::Msg(format!("Llegó incompleto: en el destino hay {} de {got} bytes.", now.size))); } }
+        if let Some(now) = dst.stored(&target).await? { if now.size != got { mark(&|j| j.partial = false); return Err(Fail::Msg(format!("Llegó incompleto: en el destino hay {} de {got} bytes.", now.size))); } }
         if let Some(t) = mtime.filter(|t| *t > 0) { dst.set_mtime(&target, t).await; }
         Ok(Outcome::Done)
     }
@@ -1177,6 +1183,52 @@ mod live {
         let bad: Vec<_> = said.iter().filter(|l| l.starts_with("< 5")).collect();
         assert!(bad.is_empty(), "{bad:?}");
         assert_eq!(said.iter().filter(|l| l.starts_with("> MDTM")).count(), 1);
+    }
+
+    /// Un SELF chico: su programa descifrado mide 300.000 bytes y el archivo, menos.
+    fn fake_self(fill: u8) -> Vec<u8> {
+        let mut b = vec![fill; 200_000];
+        b[..32 + 64 + 56].fill(0);
+        b[..4].copy_from_slice(&[0x54, 0x14, 0xF5, 0xEE]);
+        b[32..36].copy_from_slice(b"\x7fELF");
+        b[32 + 32] = 64;
+        b[32 + 56] = 1;
+        b[96 + 32..96 + 40].copy_from_slice(&300_000u64.to_le_bytes());
+        b
+    }
+
+    #[tokio::test(flavor = "multi_thread")] #[ignore]
+    async fn console_self() {
+        // 2127 deja apagar la traducción; 2128 no tiene el comando; 2129 la trae apagada.
+        for port in [2127, 2128, 2129] { for single in [true, false] {
+            let r = rig();
+            let id = format!("e{port}");
+            r.open(Site { id: id.clone(), single_connection: single, ..site(port, Protocol::Auto) }).await;
+            let _ = std::fs::remove_file(r.root.join(format!("{port}/libc.prx")));
+            let from = r.tmp.path().join("libc.prx");
+            for round in 1..3u8 {
+                let data = fake_self(round);
+                std::fs::write(&from, &data).unwrap();
+                r.app.enqueue(&id, true, vec![item(&from)], "/", Some("overwrite".into())).unwrap();
+                let q = r.wait().await;
+                assert_eq!(q["errors"], 0, "{port}: {q}");
+                assert_eq!(std::fs::read(r.root.join(format!("{port}/libc.prx"))).unwrap(), data);
+                // Navegar sigue mostrando lo mismo que antes de subir.
+                let shown = r.app.op(&id, Op::List { path: "/".into() }).await.unwrap().into_iter().find(|e| e.name == "libc.prx").unwrap().size;
+                assert_eq!(shown, if port == 2129 { shown } else { 300_000 });
+            }
+        } }
+    }
+
+    /// Si la consola guarda de menos, el error tiene que seguir apareciendo.
+    #[tokio::test(flavor = "multi_thread")] #[ignore]
+    async fn console_short() {
+        let r = rig();
+        r.open(Site { id: "c".into(), ..site(2130, Protocol::Auto) }).await;
+        let from = r.tmp.path().join("corto.prx");
+        std::fs::write(&from, fake_self(9)).unwrap();
+        r.app.enqueue("c", true, vec![item(&from)], "/", Some("overwrite".into())).unwrap();
+        assert_eq!(r.wait().await["errors"], 1);
     }
 
     #[tokio::test(flavor = "multi_thread")] #[ignore]

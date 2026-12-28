@@ -33,6 +33,11 @@ pub struct Ftp {
     /// Los comandos SIZE y MDTM no son obligatorios: muchas consolas no los tienen.
     size: bool,
     mdtm: bool,
+    /// Las consolas PlayStation descifran al vuelo los ejecutables (SELF) y dicen el tamaño descifrado, no el del archivo.
+    /// `true` mientras esa traducción está apagada en esta conexión.
+    exact: bool,
+    /// El servidor puede tener el comando SELF, que la prende y la apaga.
+    toggle: bool,
     /// Pregunta opcional en curso: si el servidor dice que no, se anota esto en vez de un error.
     soft: Option<&'static str>,
     /// Lo libre que dijo el último listado, como «[ 120.5 GB free]» en las PS3 con webMAN.
@@ -54,7 +59,7 @@ impl Ftp {
         let io = match (&tls, site.protocol) { (Some(t), Protocol::Ftps) => t.wrap(sock).await?, _ => Io::Plain(sock) };
         let mut c = Self {
             io, buf: vec![], tls: None, protect: false, peer, local, active: site.active_mode, epsv_broken: false, mlsd: false,
-            latin: site.encoding == "latin1", auto_encoding: site.encoding == "auto", log, avbl: false, size: true, mdtm: true, soft: None, told: None, quiet: false, dirty: false,
+            latin: site.encoding == "latin1", auto_encoding: site.encoding == "auto", log, avbl: false, size: true, mdtm: true, exact: false, toggle: true, soft: None, told: None, quiet: false, dirty: false,
         };
         let (code, text) = c.reply().await?;
         if code != 220 { return Err(Fail::Msg(format!("El servidor no aceptó la conexión: {}", last(&text)))); }
@@ -238,7 +243,25 @@ impl Ftp {
         if (200..300).contains(&code) { Ok(()) } else { Err(refused(code, &text)) }
     }
 
+    /// Pide los archivos tal como están guardados, o como los traduce la consola.
+    async fn exact(&mut self, on: bool) -> Res<()> {
+        // El comando alterna: si la traducción ya venía apagada, la primera vez la prende y hay que repetirlo.
+        for _ in 0..2 {
+            if !self.toggle || self.exact == on { break; }
+            let (code, text) = self.ask("SELF", "").await?;
+            let text = text.to_ascii_lowercase();
+            if code == 200 && text.contains("disabled") { self.exact = true; }
+            else if code == 200 && text.contains("enabled") { self.exact = false; }
+            else { self.toggle = false; }
+        }
+        Ok(())
+    }
+
     pub async fn list(&mut self, path: &str) -> Res<Vec<Entry>> {
+        self.exact(false).await?;
+        self.listed(path).await
+    }
+    async fn listed(&mut self, path: &str) -> Res<Vec<Entry>> {
         self.ok(&format!("CWD {path}")).await?;
         let mut raw = vec![];
         let mut mlsd = self.mlsd;
@@ -284,6 +307,15 @@ impl Ftp {
 
     /// Tamaño y fecha de un archivo, o `None` si no existe.
     pub async fn stat(&mut self, path: &str) -> Res<Option<Entry>> {
+        self.exact(false).await?;
+        self.look(path).await
+    }
+    /// Lo mismo, pero con el tamaño real de lo guardado: es el que hay que comparar con lo que se sube.
+    pub async fn stored(&mut self, path: &str) -> Res<Option<Entry>> {
+        self.exact(true).await?;
+        self.look(path).await
+    }
+    async fn look(&mut self, path: &str) -> Res<Option<Entry>> {
         let (dir, name) = split(path);
         if self.size {
             let (code, text) = self.ask(&format!("SIZE {path}"), "Sin respuesta directa sobre ese archivo: se busca en la carpeta").await?;
@@ -299,7 +331,7 @@ impl Ftp {
             }
             self.size = code != 500 && code != 502;
         }
-        Ok(self.list(if dir.is_empty() { "/" } else { dir }).await?.into_iter().find(|e| e.name == name))
+        Ok(self.listed(if dir.is_empty() { "/" } else { dir }).await?.into_iter().find(|e| e.name == name))
     }
 
     pub async fn mkdir(&mut self, p: &str) -> Res<()> { self.ok(&format!("MKD {p}")).await.map(|_| ()) }
@@ -313,6 +345,7 @@ impl Ftp {
     }
 
     pub async fn download<W: AsyncWrite + Unpin>(&mut self, path: &str, offset: u64, file: &mut W, meter: &Meter) -> Res<()> {
+        self.exact(false).await?;
         let mut io = self.data(&format!("RETR {path}"), offset).await?;
         let mut chunk = vec![0; BLOCK];
         loop {
@@ -348,6 +381,29 @@ impl Ftp {
     }
 
     pub async fn quit(mut self) { if !self.dirty { let _ = timeout(Duration::from_secs(2), self.cmd("QUIT")).await; } }
+}
+
+/// Tamaño que informa una consola para un ejecutable firmado (SELF de PS4 o PS5): el del programa descifrado que lleva adentro.
+pub fn unpacked_size<R: std::io::Read + std::io::Seek>(f: &mut R) -> Option<u64> {
+    use std::io::SeekFrom::Start;
+    let u16_at = |b: &[u8], i: usize| u16::from_le_bytes([b[i], b[i + 1]]) as u64;
+    let u64_at = |b: &[u8], i: usize| u64::from_le_bytes(b[i..i + 8].try_into().unwrap());
+    let mut head = [0; 32];
+    f.read_exact(&mut head).ok()?;
+    if ![0x1D3D_154Fu32, 0xEEF5_1454].contains(&u32::from_le_bytes(head[..4].try_into().unwrap())) { return None; }
+    let elf = 32 + 32 * u16_at(&head, 24);
+    let mut eh = [0; 64];
+    f.seek(Start(elf)).ok()?;
+    f.read_exact(&mut eh).ok()?;
+    if &eh[..4] != b"\x7fELF" { return None; }
+    f.seek(Start(elf.checked_add(u64_at(&eh, 32))?)).ok()?;
+    let mut size = 0;
+    for _ in 0..u16_at(&eh, 56) {
+        let mut ph = [0; 56];
+        f.read_exact(&mut ph).ok()?;
+        size = size.max(u64_at(&ph, 8).checked_add(u64_at(&ph, 32))?);
+    }
+    Some(size)
 }
 
 fn last(text: &str) -> &str { text.lines().last().and_then(|l| l.get(4..)).unwrap_or(text).trim() }
@@ -393,6 +449,21 @@ fn pasv_port(text: &str) -> Option<u16> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn self_size() {
+        let mut b = vec![0u8; 32 + 32 * 2 + 64 + 56 * 2];
+        b[..4].copy_from_slice(&[0x4F, 0x15, 0x3D, 0x1D]);
+        b[24] = 2;
+        b[96..100].copy_from_slice(b"\x7fELF");
+        b[96 + 32] = 64;
+        b[96 + 56] = 2;
+        b[160 + 8..160 + 16].copy_from_slice(&5000u64.to_le_bytes());
+        b[160 + 32..160 + 40].copy_from_slice(&700u64.to_le_bytes());
+        b[216 + 32..216 + 40].copy_from_slice(&90u64.to_le_bytes());
+        assert_eq!(unpacked_size(&mut std::io::Cursor::new(&b)), Some(5700));
+        assert_eq!(unpacked_size(&mut std::io::Cursor::new(&b[..200])), None);
+        assert_eq!(unpacked_size(&mut std::io::Cursor::new(b"hola")), None);
+    }
     #[test]
     fn replies() {
         assert_eq!(pasv_port("227 Entering Passive Mode (192,168,0,5,200,10)."), Some(51210));

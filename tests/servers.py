@@ -1,4 +1,4 @@
-"""Servidores de prueba locales: FTP (2121), FTP raro sin MLSD ni SIZE (2122), FTPS explícito (2123), FTPS implícito (2124), FTP que cuenta lo libre como webMAN (2126), FTP sin MDTM como una PS5 (2127) y SFTP (2222).
+"""Servidores de prueba locales: FTP (2121), FTP raro sin MLSD ni SIZE (2122), FTPS explícito (2123), FTPS implícito (2124), FTP que cuenta lo libre como webMAN (2126), FTP sin MDTM como una PS5 (2127 a 2130) y SFTP (2222).
 Uso: python servers.py CARPETA   (usuario «lapi», contraseña «prueba»; necesita pyftpdlib, pyopenssl y paramiko)"""
 import os, socket, sys, threading, time
 import paramiko
@@ -50,7 +50,32 @@ ftp(2122, FTPHandler, proto_cmds=few, masquerade_address="10.99.99.99")
 # Como el FTP de una PS5: tiene SIZE pero no MDTM, y contesta 502 a lo que no conoce.
 class Ps5(FTPHandler):
     def respond(self, resp, *a, **k): super().respond("502 Command not recognized" if resp.startswith("500 ") else resp, *a, **k)
-ftp(2127, Ps5, proto_cmds={k: v for k, v in FTPHandler.proto_cmds.items() if k not in ("FEAT", "MLSD", "MLST", "MDTM", "EPSV", "OPTS", "MFMT", "NOOP")})
+# También descifra al vuelo los ejecutables firmados (SELF): informa el tamaño del programa descifrado y «SELF» lo prende o apaga.
+def unpacked(path):
+    with open(path, "rb") as f: b = f.read(4096)
+    if b[:4] not in (b"\x54\x14\xf5\xee", b"\x4f\x15\x3d\x1d"): return None
+    e = 32 + 32 * int.from_bytes(b[24:26], "little"); p = e + int.from_bytes(b[e+32:e+40], "little"); u = lambda i: int.from_bytes(b[i:i+8], "little")
+    return max(u(p + 56*i + 8) + u(p + 56*i + 32) for i in range(b[e+56]))
+class Ps5Fs(FS):
+    def getsize(self, path): return (self.cmd_channel.elf and unpacked(path)) or super().getsize(path)
+    def format_list(self, basedir, listing, ignore_err=True):
+        for line in super().format_list(basedir, listing, ignore_err):
+            w = line.decode().rstrip().split(None, 8); full = os.path.join(basedir, w[8])
+            if os.path.isfile(full): w[4] = str(self.getsize(full))
+            yield (" ".join(w) + "\r\n").encode()
+class Ps5Self(Ps5):
+    elf = True
+    def ftp_SELF(self, line): self.elf = not self.elf; self.respond(f"200 SELF transfer mode {'enabled' if self.elf else 'disabled'}")
+class Ps5Raw(Ps5Self): elf = False
+class Ps5Short(Ps5Self):
+    """Dice «listo» pero guarda el archivo cortado."""
+    def on_file_received(self, file): os.truncate(file, 150_000)
+ps5 = {k: v for k, v in FTPHandler.proto_cmds.items() if k not in ("FEAT", "MLSD", "MLST", "MDTM", "EPSV", "OPTS", "MFMT", "NOOP")}
+own = {**ps5, "SELF": dict(perm=None, auth=True, arg=False, help="SELF")}
+ftp(2127, Ps5Self, proto_cmds=own, abstracted_fs=Ps5Fs)
+ftp(2128, Ps5Self, proto_cmds=ps5, abstracted_fs=Ps5Fs)
+ftp(2129, Ps5Raw, proto_cmds=own, abstracted_fs=Ps5Fs)
+ftp(2130, Ps5Short, proto_cmds=own, abstracted_fs=Ps5Fs)
 ftp(2123, TLS_FTPHandler, certfile=pem, tls_control_required=True, tls_data_required=True)
 # TLS implícito: un túnel delante de un FTP común.
 import asyncio, ssl

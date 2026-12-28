@@ -35,6 +35,8 @@ impl Client {
     pub async fn ping(&mut self) -> Res<()> { match self { Client::Ftp(c) => c.noop().await, Client::Sftp(c) => if c.closed() { Err(Fail::Lost("Se cortó la conexión.".into())) } else { Ok(()) } } }
     pub async fn list(&mut self, p: &str) -> Res<Vec<Entry>> { on!(self, c => c.list(p).await) }
     pub async fn stat(&mut self, p: &str) -> Res<Option<Entry>> { on!(self, c => c.stat(p).await) }
+    /// Como `stat`, con el tamaño real de lo que quedó guardado aunque el equipo muestre otro.
+    pub async fn stored(&mut self, p: &str) -> Res<Option<Entry>> { match self { Client::Ftp(c) => c.stored(p).await, Client::Sftp(c) => c.stat(p).await } }
     pub async fn mkdir(&mut self, p: &str) -> Res<()> { on!(self, c => c.mkdir(p).await) }
     pub async fn rename(&mut self, a: &str, b: &str) -> Res<()> { on!(self, c => c.rename(a, b).await) }
     pub async fn delete(&mut self, p: &str) -> Res<()> { on!(self, c => c.delete(p).await) }
