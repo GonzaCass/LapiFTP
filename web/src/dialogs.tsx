@@ -1,7 +1,7 @@
 import { FileDown, FileKey, FolderOpen, ImagePlus, KeyRound, LoaderCircle, ShieldAlert, ShieldCheck, TriangleAlert } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { blankSite, call, Failure, PROTOCOLS, type Found, type Job, type Policy, type Protocol, type Settings, type Site, type Trust, type Update } from "./api";
-import { colorOf, DeviceIcon, KINDS } from "./devices";
+import { colorOf, DeviceIcon, guessKind, KINDS } from "./devices";
 import { confirm, toast, toastError } from "./kit/feedback";
 import { cn, fmtBytes, plural } from "./kit/lib";
 import { send } from "./kit/window";
@@ -67,6 +67,11 @@ function SiteForm({ initial, onClose, onSaved }: { initial: Site; onClose: () =>
   const kind = KINDS[s.kind] ?? KINDS.other;
 
   const pickKind = (k: string) => set({ kind: k, image: null, ...(touched ? {} : { user: "", ...KINDS[k].preset, ...(KINDS[k].preset.auth ? {} : { auth: "password" as const }) }) });
+  // El dibujo sale del nombre mientras no elijas uno. En los ya guardados, solo si cambiás el nombre y tenían uno genérico.
+  const [auto, setAuto] = useState(!initial.image && (initial.id || initial.name ? ["pc", "server", "other"].includes(initial.kind) : true));
+  const fresh = !initial.id && !initial.name;
+  const guess = auto && (fresh || s.name !== initial.name) ? guessKind(s.name) ?? (fresh ? guessKind(isIp ? found ?? "" : host) : null) ?? initial.kind : null;
+  useEffect(() => { if (guess && guess !== s.kind) pickKind(guess); }, [guess]);
   const pickProtocol = (protocol: Protocol) => {
     const standard = Object.values(PROTOCOLS).some(x => x.port === s.port);
     setTouched(true);
@@ -86,7 +91,7 @@ function SiteForm({ initial, onClose, onSaved }: { initial: Site; onClose: () =>
     } catch (e) { setError((e as Error).message); setBusy(false); }
   };
   const image = async () => {
-    try { const url = await call<string | null>("pick_image"); if (url) set({ image: await shrink(url) }); } catch (e) { toastError(e); }
+    try { const url = await call<string | null>("pick_image"); if (url) { setAuto(false); set({ image: await shrink(url) }); } } catch (e) { toastError(e); }
   };
   const folder = async () => { const f = await call<string | null>("pick_folder").catch(() => null); if (f) set({ local_dir: f }); };
 
@@ -124,7 +129,7 @@ function SiteForm({ initial, onClose, onSaved }: { initial: Site; onClose: () =>
           </Field>
           {s.auth !== "anonymous" && (
             <div className="grid grid-cols-2 gap-3">
-              <Field label="Usuario"><Input id="site-user" value={s.user} autoComplete="off" spellCheck={false} onChange={e => set({ user: e.target.value })} /></Field>
+              <Field label="Usuario"><Input id="site-user" value={s.user} autoComplete="off" spellCheck={false} onChange={e => { setTouched(true); set({ user: e.target.value }); }} /></Field>
               {s.auth !== "ask" && <Field label={s.auth === "key" ? "Contraseña de la clave (si tiene)" : "Contraseña"}><Input id="site-password" type="password" autoComplete="new-password" value={password ?? ""} placeholder={s.has_password && password === null ? "Guardada" : ""} onChange={e => setPassword(e.target.value)} /></Field>}
             </div>
           )}
@@ -160,7 +165,7 @@ function SiteForm({ initial, onClose, onSaved }: { initial: Site; onClose: () =>
                 <div className="px-1 py-1 text-[11.5px] text-subtle">{g}</div>
                 <div className="grid grid-cols-4 gap-1">
                   {Object.entries(KINDS).filter(([, k]) => k.group === g).map(([id, k]) => (
-                    <button key={id} type="button" title={k.name} aria-label={k.name} aria-pressed={s.kind === id && !s.image} onClick={() => pickKind(id)}
+                    <button key={id} type="button" title={k.name} aria-label={k.name} aria-pressed={s.kind === id && !s.image} onClick={() => { setAuto(false); pickKind(id); }}
                       className={cn("grid place-items-center rounded-lg p-1.5 transition-colors hover:bg-hover", s.kind === id && !s.image && "bg-raised ring-2 ring-primary")}>
                       <DeviceIcon site={{ kind: id, color: "", image: null }} />
                     </button>

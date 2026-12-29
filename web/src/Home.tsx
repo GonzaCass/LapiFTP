@@ -1,8 +1,7 @@
 import { Copy, FileDown, FolderHeart, LoaderCircle, Pencil, Plus, Search, Star, Trash2, X, Zap } from "lucide-react";
-import { useState } from "react";
+import { useState, type MouseEvent } from "react";
 import { hostOf, parseAddress, PROTOCOLS, type Site } from "./api";
 import { colorOf, DeviceIcon, KINDS } from "./devices";
-import { removeSite } from "./dialogs";
 import { cn } from "./kit/lib";
 import { Button, Input } from "./kit/ui";
 import { folderName } from "./Pane";
@@ -14,18 +13,18 @@ const ago = (t: number) => {
   return d <= 0 ? "Usado hoy" : d === 1 ? "Usado ayer" : d < 30 ? `Usado hace ${d} días` : `Usado el ${new Date(t * 1000).toLocaleDateString("es-AR")}`;
 };
 
-type Props = { connecting: string | null; onConnect: (s: Site, password?: string) => void; onEdit: (s: Site | null) => void; onImport: () => void; onFavorite: (s: Site) => void; onFolder: (s: Site, path: string) => void; onDropFolder: (s: Site, path: string) => void; onDuplicate: (s: Site) => void };
+type Props = { connecting: string | null; onConnect: (s: Site, password?: string) => void; onEdit: (s: Site | null) => void; onImport: () => void; onFavorite: (s: Site) => void; onFolder: (s: Site, path: string) => void; onDropFolder: (s: Site, path: string) => void; onDuplicate: (s: Site) => void; onRemove: (s: Site) => void; onMenu: (e: MouseEvent, s: Site) => void };
 
 /** Las tarjetas entran una detrás de otra. */
 const delay = (i: number) => ({ animationDelay: `${Math.min(i, 12) * 30}ms` });
 
-function Card({ s, i, connecting, onConnect, onEdit, onFavorite, onDuplicate }: Props & { s: Site; i: number }) {
+function Card({ s, i, connecting, onConnect, onEdit, onFavorite, onDuplicate, onRemove, onMenu }: Props & { s: Site; i: number }) {
   const on = online.use()[s.id];
   const connected = open.use().some(o => o.site.id === s.id);
   const busy = connecting === s.id;
   const tool = "grid size-7 place-items-center rounded-md text-muted hover:bg-hover hover:text-fg [&_svg]:size-3.5";
   return (
-    <article className="group relative animate-enter overflow-hidden rounded-2xl border bg-surface transition-[border-color,translate,box-shadow] duration-200 ease-kit hover:-translate-y-0.5 hover:shadow-lg focus-within:border-line-strong hover:border-line-strong" style={{ ...delay(i), backgroundImage: `linear-gradient(150deg, color-mix(in oklab, ${colorOf(s)} 13%, transparent), transparent 55%)` }}>
+    <article onContextMenu={e => onMenu(e, s)} className="group relative animate-enter overflow-hidden rounded-2xl border bg-surface transition-[border-color,translate,box-shadow] duration-200 ease-kit hover:-translate-y-0.5 hover:shadow-lg focus-within:border-line-strong hover:border-line-strong" style={{ ...delay(i), backgroundImage: `linear-gradient(150deg, color-mix(in oklab, ${colorOf(s)} 13%, transparent), transparent 55%)` }}>
       <button type="button" disabled={!!connecting} onClick={() => onConnect(s)} className="flex w-full flex-col p-4 text-left outline-offset-[-3px]" aria-label={`Conectar a ${s.name}`}>
         <DeviceIcon site={s} size="lg" className="transition-transform duration-200 ease-kit group-hover:scale-106" />
         <span className="mt-3 block w-full truncate font-display text-[15.5px] font-semibold">{s.name}</span>
@@ -38,7 +37,7 @@ function Card({ s, i, connecting, onConnect, onEdit, onFavorite, onDuplicate }: 
         <div className="flex gap-0.5 opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100">
           <button type="button" className={tool} title="Editar" aria-label={`Editar ${s.name}`} onClick={() => onEdit(s)}><Pencil /></button>
           <button type="button" className={tool} title="Duplicar" aria-label={`Duplicar ${s.name}`} onClick={() => onDuplicate(s)}><Copy /></button>
-          <button type="button" className={cn(tool, "hover:text-bad")} title="Borrar" aria-label={`Borrar ${s.name}`} onClick={() => removeSite(s).then(ok => ok && open.set(v => v.filter(o => o.site.id !== s.id)))}><Trash2 /></button>
+          <button type="button" className={cn(tool, "hover:text-bad")} title="Borrar" aria-label={`Borrar ${s.name}`} onClick={() => onRemove(s)}><Trash2 /></button>
         </div>
         <button type="button" className={cn(tool, !s.favorite && "opacity-0 group-focus-within:opacity-100 group-hover:opacity-100", s.favorite && "text-warn [&_svg]:fill-current")} title={s.favorite ? "Quitar de favoritos" : "Favorito"} aria-pressed={s.favorite} aria-label={`Favorito: ${s.name}`} onClick={() => onFavorite(s)}><Star /></button>
       </div>

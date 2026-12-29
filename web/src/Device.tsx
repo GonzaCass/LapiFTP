@@ -6,7 +6,8 @@ import { PermsDialog, PromptDialog } from "./dialogs";
 import { confirm, toast, toastError } from "./kit/feedback";
 import { cn, plural } from "./kit/lib";
 import { Button } from "./kit/ui";
-import { folderName, Pane, same, toggleFolder, type Mark, type MenuItem, type Way } from "./Pane";
+import { folderName, Pane, same, toggleFolder, type Mark, type Way } from "./Pane";
+import type { MenuItem } from "./Menu";
 import { useSizes } from "./sizes";
 import { beside, boot, open, saveFolders, saveSettings, settings, sites, type Open } from "./state";
 

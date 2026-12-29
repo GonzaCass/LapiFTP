@@ -1,15 +1,16 @@
-import { Download, House, LoaderCircle, PanelLeftClose, PanelLeftOpen, Plus, Settings2, X } from "lucide-react";
+import { Copy, Download, House, LoaderCircle, PanelLeftClose, PanelLeftOpen, Pencil, PlugZap, Plus, Settings2, Star, StarOff, Trash2, Unplug, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { call, Failure, hostOf, on, type Entry, type Site, type Update } from "./api";
 import { DeviceView, disconnect } from "./Device";
 import { DeviceIcon } from "./devices";
-import { ConflictDialog, ConnectHelp, ImportDialog, newSite, ResumeDialog, SettingsDialog, SiteDialog, UpdateDialog } from "./dialogs";
+import { ConflictDialog, ConnectHelp, ImportDialog, newSite, removeSite, ResumeDialog, SettingsDialog, SiteDialog, UpdateDialog } from "./dialogs";
 import { Home } from "./Home";
 import { confirm, Feedback, toast, toastError } from "./kit/feedback";
 import { cn } from "./kit/lib";
 import { Button, Loading } from "./kit/ui";
 import { ResizeEdges, send, useWindowChrome, WindowControls } from "./kit/window";
 import { Logo } from "./Logo";
+import { useMenu, type MenuItem } from "./Menu";
 import { beside, boot, online, open, probe, queue, saveFolders, settings, sites, start, update } from "./state";
 import { Transfers } from "./Transfers";
 
@@ -126,6 +127,25 @@ export function App() {
   const store = (s: Site) => call<{ sites: Site[] }>("site_save", { site: { ...s, password: null } }).then(r => sites.set(r.sites), toastError);
   const pick = (s: Site) => (opened.some(o => o.site.id === s.id) ? setActive(s.id) : connect(s));
 
+  const duplicate = (s: Site) => setEditing({ ...s, id: "", name: `${s.name} (copia)`, has_password: false });
+  const remove = (s: Site) => removeSite(s).then(ok => { if (ok) open.set(v => v.filter(o => o.site.id !== s.id)); });
+  const menu = useMenu();
+  const siteMenu = (s: Site): MenuItem[] => {
+    const connected = opened.some(o => o.site.id === s.id);
+    const connection: MenuItem[] = [
+      { label: connected ? "Abrir" : "Conectar", icon: <PlugZap />, run: () => pick(s) },
+      ...(connected ? [{ label: "Desconectar", icon: <Unplug />, run: () => { disconnect(s.id); } }] : []),
+    ];
+    // Las conexiones rápidas todavía no están guardadas: no hay nada que editar ni borrar.
+    if (s.temporary) return [...connection, "-", { label: "Guardar este dispositivo", icon: <Plus />, run: () => saveQuick(s) }];
+    return [...connection, "-",
+      { label: "Editar", icon: <Pencil />, run: () => setEditing(s) },
+      { label: "Duplicar", icon: <Copy />, run: () => duplicate(s) },
+      { label: s.favorite ? "Quitar de favoritos" : "Agregar a favoritos", icon: s.favorite ? <StarOff /> : <Star />, run: () => { store({ ...s, favorite: !s.favorite }); } },
+      "-", { label: "Borrar", icon: <Trash2 />, danger: true, run: () => { remove(s); } }];
+  };
+  const saveQuick = (s: Site) => setEditing({ ...s, id: "", temporary: false, name: "" });
+
   const pair = (host: string, s: Site | null) => {
     if (!s || open.get().some(o => o.site.id === s.id)) { beside.set(v => { const { [host]: _, ...rest } = v; return s ? { ...rest, [host]: s.id } : rest; }); return; }
     if (connecting) return toast("Esperá a que termine de conectarse el otro.");
@@ -149,7 +169,7 @@ export function App() {
             {side.map(s => {
               const connected = opened.some(o => o.site.id === s.id);
               return (
-                <div key={s.id} className="group relative">
+                <div key={s.id} className="group relative" onContextMenu={e => menu.show(e, siteMenu(s))}>
                   <button type="button" title={narrow ? s.name : undefined} aria-current={active === s.id ? "page" : undefined} disabled={connecting !== null && !connected} onClick={() => pick(s)} className={cn(item, active === s.id && "bg-raised", connected && !narrow && "pr-8", narrow && "justify-center")}>
                     <DeviceIcon site={s} size="sm" online={!connected && lit[s.id]} className={cn(!connected && "opacity-80")} />
                     {!narrow && <span className="min-w-0 flex-1"><span className={cn("block truncate", connected && "font-medium")}>{s.name}</span><span className="block truncate text-[11.5px] text-subtle">{connecting === s.id ? "Conectando…" : connected ? "Conectado" : hostOf(s)}</span></span>}
@@ -170,22 +190,23 @@ export function App() {
         <main className="flex min-w-0 flex-1 flex-col gap-2.5">
           <div className={cn("min-h-0 flex-1 overflow-y-auto", active ? "hidden" : "animate-enter")}>
             <Home connecting={connecting} onConnect={connect} onEdit={s => setEditing(s ?? newSite())} onImport={() => setImporting(true)} onFolder={(s, path) => { jump.current = { id: s.id, path }; connect(s); }} onDropFolder={(s, path) => { saveFolders(s.id, s.folders.filter(f => f !== path)).catch(toastError); }}
-              onFavorite={s => store({ ...s, favorite: !s.favorite })} onDuplicate={s => setEditing({ ...s, id: "", name: `${s.name} (copia)`, has_password: false })} />
+              onFavorite={s => store({ ...s, favorite: !s.favorite })} onDuplicate={duplicate} onRemove={remove} onMenu={(e, s) => menu.show(e, siteMenu(s))} />
           </div>
           {opened.map(o => <DeviceView key={o.site.id} data={o} active={active === o.site.id} onBeside={pair} />)}
           {(active || running > 0 || busyQueue.ask > 0) && <Transfers site={active} />}
         </main>
       </div>
       {quick.length > 0 && active && quick.some(s => s.id === active) && (
-        <div className="fixed right-6 bottom-24 z-30 flex animate-enter items-center gap-3 rounded-xl border border-line-strong bg-raised px-3.5 py-2.5 text-[13px] shadow-xl">¿Guardás este dispositivo?<Button size="sm" variant="primary" onClick={() => { const s = quick.find(x => x.id === active)!; setEditing({ ...s, id: "", temporary: false, name: "" }); }}>Guardar</Button></div>
+        <div className="fixed right-6 bottom-24 z-30 flex animate-enter items-center gap-3 rounded-xl border border-line-strong bg-raised px-3.5 py-2.5 text-[13px] shadow-xl">¿Guardás este dispositivo?<Button size="sm" variant="primary" onClick={() => saveQuick(quick.find(x => x.id === active)!)}>Guardar</Button></div>
       )}
-      <SiteDialog initial={editing} onClose={() => setEditing(null)} onSaved={(id, go) => { const s = sites.get().find(x => x.id === id); if (go && s) connect(s); else toast("Guardado."); }} />
+      <SiteDialog initial={editing} onClose={() => setEditing(null)} onSaved={(id, go) => { const s = sites.get().find(x => x.id === id); if (s) open.set(v => v.map(o => (o.site.id === id ? { ...o, site: { ...o.site, name: s.name, kind: s.kind, color: s.color, image: s.image } } : o))); if (go && s) connect(s); else toast("Guardado."); }} />
       <ConnectHelp site={help?.site ?? null} failure={help?.failure ?? null} onClose={() => { partner.current = null; setHelp(null); }} onRetry={p => help && connect(help.site, p ?? help.password)} />
       <ImportDialog open={importing} onClose={() => setImporting(false)} />
       <SettingsDialog open={adjusting} onClose={() => setAdjusting(false)} />
       <ResumeDialog pending={pending} onClose={() => setPending(null)} onResume={ids => { todo.current = ids; resume(); }} />
       <UpdateDialog info={offer && !pending ? fresh : null} onClose={() => setOffer(false)} />
       <ConflictDialog />
+      {menu.view}
       <Feedback className="bottom-14" />
     </div>
   );

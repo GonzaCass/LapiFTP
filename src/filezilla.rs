@@ -105,10 +105,10 @@ fn remote_dir(s: &str) -> Option<String> {
 /// Adivina el dibujo por el nombre y el puerto.
 pub fn guess(name: &str, host: &str, port: u16) -> &'static str {
     let t = format!("{name} {host}").to_lowercase();
-    const WORDS: [(&str, &str); 38] = [
+    const WORDS: [(&str, &str); 45] = [
         ("ps5", "ps5"), ("playstation 5", "ps5"), ("ps4", "ps4"), ("ps3", "ps3"), ("ps2", "ps2"), ("vita", "vita"), ("psp", "psp"),
         ("xbox 360", "xbox360"), ("x360", "xbox360"), ("xbox", "xbox"), ("wii u", "wiiu"), ("wiiu", "wiiu"), ("wii", "wii"), ("switch", "switch"), ("3ds", "3ds"),
-        ("deck", "deck"), ("raspberry", "raspberry"), ("raspi", "raspberry"), ("rpi", "raspberry"), ("pihole", "raspberry"),
+        ("steamdeck", "deck"), ("steam deck", "deck"), ("steamos", "deck"), ("deck", "deck"), ("playstation5", "ps5"), ("playstation 4", "ps4"), ("playstation4", "ps4"), ("playstation 3", "ps3"), ("raspberry", "raspberry"), ("raspi", "raspberry"), ("rpi", "raspberry"), ("pihole", "raspberry"),
         ("nas", "nas"), ("synology", "nas"), ("qnap", "nas"), ("truenas", "nas"), ("router", "router"), ("openwrt", "router"), ("mikrotik", "router"),
         ("android", "phone"), ("celular", "phone"), ("telefono", "phone"), ("tablet", "tablet"), ("tv", "tv"), ("laptop", "laptop"), ("notebook", "laptop"),
         ("impresora", "printer3d"), ("octoprint", "printer3d"), ("server", "server"), ("vps", "cloud"),
@@ -142,6 +142,7 @@ mod tests {
     fn guesses() {
         assert_eq!(guess("Xbox 360 living", "10.0.0.2", 21), "xbox360");
         assert_eq!(guess("consola", "10.0.0.2", 5000), "switch");
+        for n in ["steamdeck", "Steam Deck", "steam-deck", "SteamDeck de Lapi"] { assert_eq!(guess(n, "10.0.0.2", 22), "deck", "{n}"); }
         assert_eq!(guess("casa", "10.0.0.2", 21), "server");
         assert_eq!(guess("canasta", "ejemplo.com", 21), "web");
         assert_eq!(guess("nas", "10.0.0.2", 21), "nas");

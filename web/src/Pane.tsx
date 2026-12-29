@@ -5,12 +5,12 @@ import { fmtDate } from "./dialogs";
 import { cn, fmtBytes, plural } from "./kit/lib";
 import { Button, Loading } from "./kit/ui";
 import type { Size, Space } from "./sizes";
+import { useMenu, type MenuItem } from "./Menu";
 import { settings } from "./state";
 
 const ROW = 30;
 type Sort = { key: "name" | "size" | "mtime" | "perm"; desc: boolean };
 export type Mark = "only" | "newer" | "older" | "size";
-export type MenuItem = { label: string; icon: ReactNode; run: () => void; danger?: boolean; key?: string } | "-";
 /** Hacia dónde se navegó: marca de qué lado entra la lista. */
 export type Way = "back" | "ahead";
 export type PaneHandle = { focus: () => void };
@@ -70,7 +70,7 @@ export const Pane = forwardRef<PaneHandle, Props>(function Pane(props, ref) {
   const [filter, setFilter] = useState("");
   const [filtering, setFiltering] = useState(false);
   const [editing, setEditing] = useState<string | null>(null);
-  const [menu, setMenu] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null);
+  const menu = useMenu();
   const [view, setView] = useState({ top: 0, height: 400 });
   const box = useRef<HTMLDivElement>(null);
   const trail = useRef<HTMLDivElement>(null);
@@ -97,12 +97,6 @@ export const Pane = forwardRef<PaneHandle, Props>(function Pane(props, ref) {
     return () => { ro.disconnect(); el.removeEventListener("scroll", measure); };
   }, []);
   useEffect(() => { trail.current?.scrollTo(99999, 0); }, [path]);
-  useEffect(() => {
-    if (!menu) return;
-    const close = () => setMenu(null);
-    addEventListener("pointerdown", close); addEventListener("blur", close); addEventListener("resize", close);
-    return () => { removeEventListener("pointerdown", close); removeEventListener("blur", close); removeEventListener("resize", close); };
-  }, [menu]);
 
   const range = useCallback((to: string) => {
     const a = rows.findIndex(r => r.name === anchor.current);
@@ -138,9 +132,7 @@ export const Pane = forwardRef<PaneHandle, Props>(function Pane(props, ref) {
     let list = selected;
     if (e && !picked.has(e.name)) { choose(e.name, { ctrlKey: false, shiftKey: false }); list = [e]; }
     if (!e) { setPicked(new Set()); list = []; }
-    const items = props.menu(list);
-    const height = items.reduce((h, i) => h + (i === "-" ? 9 : 32), 10);
-    setMenu({ x: Math.min(ev.clientX, innerWidth - 250), y: Math.max(8, Math.min(ev.clientY, innerHeight - height - 8)), items });
+    menu.show(ev, props.menu(list));
   };
   const key = (ev: KeyboardEvent) => {
     if (ev.target !== box.current) return;
@@ -280,13 +272,7 @@ export const Pane = forwardRef<PaneHandle, Props>(function Pane(props, ref) {
         {remote && space === null && <span className="hidden shrink-0 text-subtle @min-[400px]:block" title="Este servidor no tiene forma de decir cuánto espacio le queda">Sin dato de espacio</span>}
         {selected.length > 0 && <button type="button" title={props.sending.hint} onClick={() => props.onSend(selected)} className="flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 font-medium text-accent hover:bg-hover [&_svg]:size-3.5">{props.sending.icon}{props.sending.text}</button>}
       </footer>
-      {menu && (
-        <div role="menu" style={{ left: menu.x, top: menu.y }} onPointerDown={e => e.stopPropagation()} className="fixed z-50 w-60 origin-top-left animate-pop rounded-xl border border-line-strong bg-raised p-1 shadow-2xl">
-          {menu.items.map((m, i) => (m === "-" ? <hr key={i} className="my-1" /> : (
-            <button key={m.label} type="button" role="menuitem" onClick={() => { setMenu(null); m.run(); }} className={cn("flex h-8 w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-[13px] hover:bg-hover [&_svg]:size-4 [&_svg]:text-muted", m.danger && "text-bad [&_svg]:text-bad")}>{m.icon}<span className="flex-1">{m.label}</span>{m.key && <kbd className="font-sans text-[11.5px] text-subtle">{m.key}</kbd>}</button>
-          )))}
-        </div>
-      )}
+      {menu.view}
     </section>
   );
 });

@@ -48,6 +48,36 @@ export const KINDS: Record<string, Kind> = {
   printer3d: { name: "Impresora 3D", group: "Otros", color: "#fb7185", preset: ssh("pi"), art: <>{p("M8 42V6h32v36z", "f")}{p("M8 15h32")}{r(19, 12, 10, 7, 1, "s")}{p("M24 19v4")}{p("M18 36v-7l6-3 6 3v7z", "f")}{p("M13 38h22")}</> },
   other: { name: "Otro", group: "Otros", color: "#a3a3a3", preset: {}, art: <>{r(7, 7, 34, 34, 6, "f")}{p("M17 21l7-6 7 6M17 27l7 6 7-6")}</> },
 };
+/** Palabras que delatan qué equipo es. Van en orden: gana la primera que aparece. */
+const WORDS: [string, RegExp][] = [
+  ["deck", /\bsteam ?(deck|os)|\bdeck\b/],
+  ["ps5", /\b(ps|play|play ?station) ?5(?!\d)/], ["ps4", /\b(ps|play|play ?station) ?4(?!\d)/], ["ps3", /\b(ps|play|play ?station) ?3(?!\d)/], ["ps2", /\b(ps|play|play ?station) ?2(?!\d)/],
+  ["vita", /\b(ps ?)?vita\b/], ["psp", /\bpsp/],
+  ["xbox360", /\bx(box)? ?360/], ["xbox", /\bxbox/],
+  ["wiiu", /\bwii ?u\b/], ["wii", /\bwii/], ["3ds", /\b(new )?[23]ds/], ["switch", /\b(nintendo|switch|nsw)\b/],
+  ["retro", /\b(retro|batocera|recalbox|arcade|mame|emulador)/],
+  ["printer3d", /\b(impresora|octoprint|octopi|klipper|ender|prusa|bambu|voron)/],
+  ["raspberry", /\b(raspberry|raspi|rpi|pi ?hole|pi ?[345]?\b)/],
+  ["nas", /\b(nas\b|synology|diskstation|qnap|truenas|unraid|openmediavault)/],
+  ["router", /\b(router|openwrt|mikrotik|modem|unifi)/],
+  ["cloud", /\b(vps|nube|cloud|aws|azure|hetzner)\b/],
+  ["tv", /\b(tv|tele|televisor|smart ?tv|android ?tv|tv ?box|chromecast|fire ?stick|roku)\b/],
+  ["tablet", /\b(tablet|ipad|galaxy tab)/],
+  ["phone", /\b(celu|telefono|movil|phone|iphone|android|samsung|galaxy|xiaomi|redmi|motorola|moto|pixel)/],
+  ["camera", /\b(camara|camera|gopro|canon|nikon)/],
+  ["mac", /\b(mac|macbook|macos|imac|mac ?mini)\b/],
+  ["laptop", /\b(notebook|laptop|portatil|thinkpad)/],
+  ["server", /\b(server|servidor|srv|proxmox|homelab|docker)/],
+  ["linux", /\b(linux|ubuntu|debian|fedora|arch|mint)\b/],
+  ["web", /\b(web|hosting|www|sitio)\b/],
+  ["drive", /\b(disco|hdd|ssd)\b/],
+  ["pc", /\b(pc|desktop|escritorio|windows|gamer)\b/],
+];
+/** Qué dispositivo parece ser por su nombre: «steamdeck», «Steam Deck» y «steam-deck» son lo mismo. */
+export function guessKind(name: string): string | null {
+  const text = name.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
+  return WORDS.find(([, re]) => re.test(text))?.[0] ?? null;
+}
 export const kindOf = (kind: string) => KINDS[kind] ?? KINDS.other;
 export const colorOf = (s: Pick<Site, "kind" | "color">) => s.color || kindOf(s.kind).color;
 
