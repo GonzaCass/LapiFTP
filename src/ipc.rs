@@ -136,6 +136,8 @@ pub async fn handle(app: Arc<App>, cmd: &str, a: Value) -> Res<Value> {
         "trash" => { let p: Vec<String> = arg(&a, "paths")?; block(move || local::trash(&p)).await?; Value::Null }
         "reveal" => { local::reveal(&arg::<String>(&a, "path")?)?; Value::Null }
 
+        "open" => { local::open(&arg::<String>(&a, "path")?)?; Value::Null }
+
         "enqueue" => json!(app.enqueue(&arg::<String>(&a, "id")?, arg(&a, "up")?, arg::<Vec<Item>>(&a, "items")?, &arg::<String>(&a, "dest")?, arg(&a, "policy")?)?),
         "relay" => json!(app.enqueue_relay(&arg::<String>(&a, "id")?, &arg::<String>(&a, "to")?, arg::<Vec<Item>>(&a, "items")?, &arg::<String>(&a, "dest")?, arg(&a, "policy")?)?),
         "queue" => { app.queue_action(&arg::<String>(&a, "action")?, &arg::<Option<Vec<u64>>>(&a, "ids")?.unwrap_or_default(), arg::<Option<String>>(&a, "policy")?.as_deref()); Value::Null }

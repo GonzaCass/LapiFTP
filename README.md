@@ -13,17 +13,20 @@ FTP, FTPS and SFTP file manager for Windows, made for people who connect to many
 - **See what takes up space**: the size of every file and every folder, plus the free disk space on each side. SFTP shows free and total; over FTP it depends on the server reporting it.
 - **Saved by name**: if you add a device by IP, LapiFTP looks up its network name and keeps finding it even if the IP changes.
 - **Presets for each device**: picking a console fills in the usual protocol, port and number of simultaneous transfers.
-- **Two panes**: your PC on one side, the device on the other. Drag files between them or from Windows Explorer, compare folders and browse both sides in parallel. To move something to another folder on the same device, drag it there or use Ctrl+X and Ctrl+V: nothing is transferred again. The side buttons of your mouse go back and forward in the pane under the pointer.
-- **From one device to another**: put a second device in the left pane and drag between them, for example from a console to your NAS. Data goes through your PC's memory without using its disk. It also copies between drives of the same device, such as from USB to internal storage.
-- **Several devices at once**, and you can keep browsing while files are transferring.
+- **All your devices on one screen**: your PC, your console and your handheld side by side. Click a device to add it and drag files from any of them to any other, into a folder too, or from Windows Explorer. While you drag, you see where the files will be copied.
+- **From one device to another**: for example from a console to your NAS. Data goes through your PC's memory without using its disk. Opening a second folder of the same device also lets you copy between its drives, such as from USB to internal storage.
+- **Move without transferring again**: within the same device, drag to another folder or use Ctrl+X and Ctrl+V.
+- **See differences** between two folders: what is missing, newer or a different size.
+- **Back and forward with the mouse**: the side buttons act on the pane under the pointer.
+- **Find what you copied**: right-click a transfer to see the file on each device, open its folder in Explorer, copy its path or retry. You can keep browsing while files are transferring.
 - **Transfer queue** that you can pause, close and continue another day from where each file stopped. It retries dropped connections, limits speed and asks before replacing files.
 - **Direct editing**: open a file from the device and it is uploaded every time you save it.
 - **Imports your FileZilla connections**.
 - **Automatic updates**: checks GitHub Releases and installs the new version in one click.
 
-![Device](docs/device.png)
+![Several devices on one screen](docs/device.png)
 
-![Copying from one device to another](docs/relay.png)
+![Right-clicking a transfer](docs/relay.png)
 
 ![Add a device](docs/add.png)
 
@@ -39,7 +42,7 @@ FTP, FTPS and SFTP file manager for Windows, made for people who connect to many
 
 ## Download
 
-Download `LapiFTP-Setup-0.6.1.exe` from [Releases](https://github.com/GonzaCass/LapiFTP/releases/latest). It installs for your user in `%LOCALAPPDATA%\Programs\LapiFTP` without admin rights. A portable `LapiFTP-0.6.1-portable-windows-x64.exe` is also available.
+Download `LapiFTP-Setup-0.7.0.exe` from [Releases](https://github.com/GonzaCass/LapiFTP/releases/latest). It installs for your user in `%LOCALAPPDATA%\Programs\LapiFTP` without admin rights. A portable `LapiFTP-0.7.0-portable-windows-x64.exe` is also available.
 
 **Requirements**: Windows 10 or 11 (x64) with WebView2, which ships with Windows 11 and Edge.
 

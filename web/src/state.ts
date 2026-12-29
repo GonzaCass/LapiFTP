@@ -10,7 +10,9 @@ function store<T>(value: T) {
   };
 }
 
-export type Open = { site: Site; path: string; home: string; entries: Entry[]; /** Carpeta a la que hay que ir. */ go?: string };
+export type Open = { site: Site; path: string; home: string; entries: Entry[] };
+/** Una columna de la pantalla de archivos: un dispositivo, o esta PC si `src` es null. */
+export type Col = { key: number; src: string | null; /** Carpeta de esta PC para empezar. */ start?: string; /** Carpeta a la que hay que ir, y qué dejar elegido ahí. */ go?: { path: string; select?: string } };
 export type LogLine = { id: number; site: string; kind: string; text: string; at: Date };
 
 export const sites = store<Site[]>([]);
@@ -18,8 +20,24 @@ export const settings = store<Settings | null>(null);
 export const boot = store<Boot | null>(null);
 /** Dispositivos conectados, en orden de apertura. */
 export const open = store<Open[]>([]);
-/** Qué dispositivo se ve a la izquierda en la pestaña de cada uno. Sin nada, es esta PC. */
-export const beside = store<Record<string, string>>({});
+/** Lo que está en pantalla, de izquierda a derecha. */
+export const cols = store<Col[]>([]);
+/** Lo que muestra cada columna ahora. */
+export const views = store<Record<number, { path: string; entries: Entry[] }>>({});
+let nextCol = 1;
+/** Suma una columna. Esta PC va siempre primera. */
+export function addCol(src: string | null, over: Partial<Col> = {}) {
+  const col = { key: nextCol++, src, ...over };
+  cols.set(v => (src ? [...v, col] : [col, ...v]));
+}
+export const dropCol = (key: number) => cols.set(v => v.filter(c => c.key !== key));
+/** Muestra un lugar: si ya está en pantalla lo usa, y si no lo suma. La primera vez pone también esta PC. */
+export function showPlace(src: string | null, go?: Col["go"], start?: string) {
+  if (!cols.get().length && src) addCol(null, { start });
+  const there = cols.get().find(c => c.src === src);
+  if (!there) return addCol(src, { go });
+  if (go) cols.set(v => v.map(c => (c.key === there.key ? { ...c, go: { ...go } } : c)));
+}
 export const online = store<Record<string, boolean>>({});
 export const queue = store<Queue>({ jobs: [], paused: false, speed: 0, left: 0, waiting: 0, running: 0, ask: 0, done: 0, errors: 0 });
 /** Versión nueva para ofrecer. */

@@ -802,7 +802,8 @@ impl App {
                         if j.state == State::Running { j.cancel.notify_one(); }
                         if !j.up && j.to.is_none() && j.partial && matches!(j.state, State::Waiting | State::Error) { parts.push(j.local.clone()); }
                     }
-                    q.jobs.retain(|j| !(hit(j) && !matches!(j.state, State::Running | State::Done | State::Skipped)));
+                    // Lo terminado se saca de la lista solo si se pide por su nombre.
+                    q.jobs.retain(|j| !(hit(j) && j.state != State::Running && (!ids.is_empty() || !matches!(j.state, State::Done | State::Skipped))));
                 }
                 "clear" => {
                     for j in q.jobs.iter().filter(|j| j.state == State::Error && !j.up && j.to.is_none() && j.partial) { parts.push(j.local.clone()); }

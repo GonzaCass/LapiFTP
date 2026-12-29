@@ -62,7 +62,7 @@ export function Home(props: Props) {
   return (
     <div className="mx-auto w-full max-w-6xl px-3 pt-3 pb-8">
       <header className="mb-5 flex flex-wrap items-end justify-between gap-4">
-        <div><h1 className="text-[24px] font-semibold">Tus dispositivos</h1><p className="mt-0.5 text-[13.5px] text-muted">Elegí uno para conectarte.</p></div>
+        <div><h1 className="text-[24px] font-semibold">Tus dispositivos</h1><p className="mt-0.5 text-[13.5px] text-muted">Tocá uno para ver sus archivos. Podés abrir varios y tenerlos juntos en la pantalla.</p></div>
         <div className="flex gap-2">
           {b?.filezilla && <Button icon={<FileDown />} onClick={props.onImport}>Importar de FileZilla</Button>}
           <Button variant="primary" icon={<Plus />} onClick={() => props.onEdit(null)}>Agregar dispositivo</Button>

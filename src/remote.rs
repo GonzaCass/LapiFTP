@@ -105,7 +105,7 @@ impl Client {
                 for p in paths {
                     let name = split(p).1;
                     self.rename(p, &join(dir, name)).await.map_err(|e| match e {
-                        Fail::Msg(m) => Fail::Msg(format!("El dispositivo no pudo mover «{name}». Si la otra carpeta está en otro disco (por ejemplo, un USB), copialo: elegí este mismo dispositivo en el panel izquierdo y arrastralo de un lado al otro. {m}")),
+                        Fail::Msg(m) => Fail::Msg(format!("El dispositivo no pudo mover «{name}». Si la otra carpeta está en otro disco (por ejemplo, un USB), copialo: tocá «···» arriba del panel, elegí «Abrir otra carpeta al lado» y arrastralo de una a la otra. {m}")),
                         e => e,
                     })?;
                 }

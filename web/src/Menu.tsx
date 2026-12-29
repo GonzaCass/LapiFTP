@@ -1,4 +1,4 @@
-import { useEffect, useState, type MouseEvent, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { cn } from "./kit/lib";
 
 export type MenuItem = { label: string; icon: ReactNode; run: () => void; danger?: boolean; key?: string } | "-";
@@ -13,15 +13,15 @@ export function useMenu() {
     addEventListener("pointerdown", close); addEventListener("blur", close); addEventListener("resize", close); addEventListener("keydown", esc);
     return () => { removeEventListener("pointerdown", close); removeEventListener("blur", close); removeEventListener("resize", close); removeEventListener("keydown", esc); };
   }, [menu]);
-  const show = (ev: MouseEvent, items: MenuItem[]) => {
-    ev.preventDefault();
+  const show = (ev: { clientX: number; clientY: number; preventDefault?: () => void }, items: MenuItem[]) => {
+    ev.preventDefault?.();
     const height = items.reduce((h, i) => h + (i === "-" ? 9 : 32), 10);
-    setMenu({ x: Math.min(ev.clientX, innerWidth - 250), y: Math.max(8, Math.min(ev.clientY, innerHeight - height - 8)), items });
+    setMenu({ x: Math.max(8, Math.min(ev.clientX, innerWidth - 268)), y: Math.max(8, Math.min(ev.clientY, innerHeight - height - 8)), items });
   };
   const view = menu && (
-    <div role="menu" style={{ left: menu.x, top: menu.y }} onPointerDown={e => e.stopPropagation()} className="fixed z-50 w-60 origin-top-left animate-pop rounded-xl border border-line-strong bg-raised p-1 shadow-2xl">
+    <div role="menu" style={{ left: menu.x, top: menu.y }} onPointerDown={e => e.stopPropagation()} className="fixed z-50 max-h-[calc(100vh-16px)] w-65 overflow-y-auto origin-top-left animate-pop rounded-xl border border-line-strong bg-raised p-1 shadow-2xl">
       {menu.items.map((m, i) => (m === "-" ? <hr key={i} className="my-1" /> : (
-        <button key={m.label} type="button" role="menuitem" onClick={() => { setMenu(null); m.run(); }} className={cn("flex h-8 w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-[13px] hover:bg-hover [&_svg]:size-4 [&_svg]:text-muted", m.danger && "text-bad [&_svg]:text-bad")}>{m.icon}<span className="flex-1">{m.label}</span>{m.key && <kbd className="font-sans text-[11.5px] text-subtle">{m.key}</kbd>}</button>
+        <button key={m.label} type="button" role="menuitem" onClick={() => { setMenu(null); m.run(); }} className={cn("flex h-8 w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-[13px] hover:bg-hover [&>svg]:size-4 [&>svg]:shrink-0 [&>svg]:text-muted", m.danger && "text-bad [&>svg]:text-bad")}>{m.icon}<span className="min-w-0 flex-1 truncate" title={m.label.length > 28 ? m.label : undefined}>{m.label}</span>{m.key && <kbd className="font-sans text-[11.5px] text-subtle">{m.key}</kbd>}</button>
       )))}
     </div>
   );

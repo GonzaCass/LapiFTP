@@ -116,11 +116,24 @@ fn shell_move(from: &Path, dir: &Path) -> Res<()> {
 pub fn trash(paths: &[String]) -> Res<()> { trash::delete_all(paths).map_err(|_| "No se pudo mandar a la papelera. ¿Hay algún archivo abierto?".into()) }
 
 pub fn reveal(path: &str) -> Res<()> {
-    let p = Path::new(path);
-    if !p.exists() { return Err("Ya no existe.".into()); }
+    let mut p = Path::new(path);
+    // Si todavía se está copiando o ya se borró, se abre su carpeta.
+    if !p.exists() { p = p.parent().filter(|d| d.is_dir()).ok_or("Esa carpeta ya no existe.")?; }
     let mut c = Command::new("explorer.exe");
     if p.is_dir() { c.arg(p); } else { c.raw_arg(format!("/select,\"{}\"", p.display())); }
     c.spawn()?;
+    Ok(())
+}
+
+/// Programas y accesos que Windows ejecuta al abrirlos.
+const RUNS: [&str; 24] = ["exe", "msi", "msix", "appx", "bat", "cmd", "com", "scr", "pif", "ps1", "vbs", "vbe", "js", "jse", "wsf", "wsh", "hta", "reg", "lnk", "url", "jar", "cpl", "msc", "chm"];
+fn runs(path: &Path) -> bool { path.extension().is_some_and(|e| RUNS.contains(&e.to_string_lossy().trim().to_lowercase().as_str())) }
+/// Abre un archivo con su programa de siempre. Lo que se ejecuta se muestra en su carpeta: puede venir de otro equipo.
+pub fn open(path: &str) -> Res<()> {
+    let p = Path::new(path);
+    if !p.is_file() { return Err("Ese archivo ya no está.".into()); }
+    if runs(p) { return reveal(path); }
+    Command::new("explorer.exe").arg(p).spawn()?;
     Ok(())
 }
 
@@ -134,6 +147,11 @@ pub fn edit(path: &Path, editor: &str) -> Res<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn programs_are_not_run() {
+        for f in ["a.exe", "B.BAT", "c.tar.ps1", "d.lnk"] { assert!(runs(Path::new(f)), "{f}"); }
+        for f in ["a.txt", "exe", "foto.jpg", "eboot.bin"] { assert!(!runs(Path::new(f)), "{f}"); }
+    }
     #[test]
     fn relocate_checks_first() {
         let t = tempfile::tempdir().unwrap();
