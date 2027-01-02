@@ -10,7 +10,7 @@ import { Button, Loading } from "./kit/ui";
 import { ResizeEdges, send, useWindowChrome, WindowControls } from "./kit/window";
 import { Logo } from "./Logo";
 import { useMenu, type MenuItem } from "./Menu";
-import { boot, cols, online, open, probe, queue, saveFolders, settings, showPlace, sites, start, update } from "./state";
+import { erases, boot, cols, online, open, probe, queue, saveFolders, settings, showPlace, sites, start, update } from "./state";
 import { Transfers } from "./Transfers";
 import { disconnect, Workspace } from "./Workspace";
 
@@ -32,6 +32,7 @@ export function App() {
   const [adjusting, setAdjusting] = useState(false);
   const [narrow, setNarrow] = useState(() => localStorage.getItem("lapiftp.narrow") === "1");
   const attempt = useRef(0);
+  const wiping = erases.use().some(e => e.told);
   const [pending, setPending] = useState<Record<string, number> | null>(null);
   const [offer, setOffer] = useState(false);
   const fresh = update.use();
@@ -73,7 +74,7 @@ export function App() {
     document.addEventListener("contextmenu", block);
     window.addEventListener("keydown", keys);
     const offs = [
-      on("closing", async () => { if (await confirm({ title: "Hay transferencias sin terminar", body: "Se guardan, y la próxima vez que abras LapiFTP podés seguirlas desde donde quedaron." + (open.get().some(o => o.site.temporary) ? " Las de conexiones rápidas que no guardaste se cancelan." : ""), ok: "Guardar y cerrar" })) send("quit"); }),
+      on("closing", async () => { if (erases.get().length && !(await confirm({ title: "Todavía se está borrando", body: "Si cerrás ahora, lo que falta borrar queda en el dispositivo.", ok: "Cerrar igual", danger: true }))) return; if (!queue.get().waiting && !queue.get().running && !queue.get().ask) return send("quit"); if (await confirm({ title: "Hay transferencias sin terminar", body: "Se guardan, y la próxima vez que abras LapiFTP podés seguirlas desde donde quedaron." + (open.get().some(o => o.site.temporary) ? " Las de conexiones rápidas que no guardaste se cancelan." : ""), ok: "Guardar y cerrar" })) send("quit"); }),
       on<{ name: string; state: string; error?: string; local?: string }>("edited", e => {
         if (e.state === "ok") toast(`${e.name}: cambios subidos.`);
         else if (e.state === "kept") toast(`${e.name}: guardaste cambios, pero la subida automática está apagada en Ajustes.`);
@@ -192,7 +193,7 @@ export function App() {
               onFavorite={s => store({ ...s, favorite: !s.favorite })} onDuplicate={duplicate} onRemove={remove} onMenu={(e, s) => menu.show(e, siteMenu(s))} />
           </div>
           <Workspace active={files} onShow={pick} onEdit={setEditing} />
-          {(files || running > 0 || busyQueue.ask > 0) && <Transfers onShow={show} />}
+          {(files || running > 0 || busyQueue.ask > 0 || wiping) && <Transfers onShow={show} />}
         </main>
       </div>
       {fast && files && (

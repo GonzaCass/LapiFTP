@@ -118,6 +118,8 @@ pub async fn handle(app: Arc<App>, cmd: &str, a: Value) -> Res<Value> {
         }
         "disconnect" => { app.disconnect(&arg::<String>(&a, "id")?).await; Value::Null }
         "remote" => { let op: Op = arg(&a, "op")?; json!(app.op(&arg::<String>(&a, "id")?, op).await?) }
+        "erase" => app.erase(&arg::<String>(&a, "id")?, &arg::<String>(&a, "task")?, arg(&a, "paths")?).await?,
+        "erase_cancel" => { if let Some(e) = app.erasing.lock().unwrap().get(&arg::<String>(&a, "task")?) { e.cancel(); } Value::Null }
         "home" => json!(app.session(&arg::<String>(&a, "id")?)?.home),
 
         "ls" => {

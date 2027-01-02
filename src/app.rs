@@ -41,7 +41,9 @@ pub struct App {
     writing: Mutex<()>,
     down: Arc<Limiter>,
     up: Arc<Limiter>,
-    emit: Emit,
+    pub(crate) emit: Emit,
+    /// Borrados en marcha.
+    pub(crate) erasing: crate::erase::Erasing,
     /// Última medición pedida en cada panel: las anteriores se abandonan.
     scans: Mutex<HashMap<String, u64>>,
 }
@@ -91,9 +93,14 @@ impl Job {
 }
 
 /// Una conexión prestada para transferir: propia, o la misma con la que se navega.
-enum Lease { Own(Box<Client>), Shared(OwnedMutexGuard<Option<Client>>) }
+pub(crate) enum Lease { Own(Box<Client>), Shared(OwnedMutexGuard<Option<Client>>) }
 impl Lease {
-    fn client(&mut self) -> &mut Client { match self { Lease::Own(c) => c, Lease::Shared(g) => g.as_mut().expect("conexión abierta") } }
+    pub(crate) fn shared(&self) -> bool { matches!(self, Lease::Shared(_)) }
+    /// Cuántos archivos conviene borrar por pedido.
+    pub(crate) fn batch(&self) -> usize { match self { Lease::Own(c) if matches!(**c, Client::Sftp(_)) => 16, _ => 1 } }
+    /// La conexión se cortó: no se vuelve a usar.
+    pub(crate) fn discard(self) { if let Lease::Shared(mut g) = self { *g = None; } }
+    pub(crate) fn client(&mut self) -> &mut Client { match self { Lease::Own(c) => c, Lease::Shared(g) => g.as_mut().expect("conexión abierta") } }
 }
 
 enum Outcome { Done, Skipped, Ask(Value), Folder(Vec<Job>) }
@@ -104,7 +111,7 @@ impl App {
         let queue = saved.as_ref().map(|(p, _)| load_queue(p, &store)).unwrap_or_default();
         let app = Arc::new(Self {
             store: Mutex::new(store), sessions: Default::default(), idle: Default::default(), turns: Default::default(), queue: Mutex::new(queue), saved, writing: Default::default(),
-            changed: Notify::new(), dirty: AtomicBool::new(true), down: Default::default(), up: Default::default(), emit, scans: Default::default(),
+            changed: Notify::new(), dirty: AtomicBool::new(true), down: Default::default(), up: Default::default(), emit, erasing: Default::default(), scans: Default::default(),
         });
         app.apply_limits();
         app
@@ -171,7 +178,7 @@ impl App {
         });
     }
 
-    fn log(&self, site: &str, kind: char, text: &str) { (self.emit)("log", json!({ "site": site, "kind": kind.to_string(), "text": text })); }
+    pub(crate) fn log(&self, site: &str, kind: char, text: &str) { (self.emit)("log", json!({ "site": site, "kind": kind.to_string(), "text": text })); }
     fn logger(self: &Arc<Self>, site: &str) -> Log {
         let (emit, site) = (self.emit.clone(), site.to_string());
         Arc::new(move |kind, text| emit("log", json!({ "site": site, "kind": kind.to_string(), "text": text })))
@@ -227,6 +234,7 @@ impl App {
 
     pub async fn disconnect(&self, id: &str) {
         let s = self.sessions.lock().unwrap().remove(id);
+        for e in self.erasing.lock().unwrap().values().filter(|e| e.site() == id) { e.cancel(); }
         {
             let mut q = self.queue.lock().unwrap();
             for j in q.jobs.iter().filter(|j| j.uses(id) && j.state == State::Running) { j.cancel.notify_one(); }
@@ -255,7 +263,7 @@ impl App {
                 None => j.to.is_none() && j.local.starts_with(p),
             })
         });
-        if busy { return Err("Todavía se está transfiriendo. Esperá a que termine o cancelalo, y después movelo.".into()); }
+        if busy { return Err("Todavía se está transfiriendo. Esperá a que termine o cancelalo, y después probá de nuevo.".into()); }
         Ok(())
     }
 
@@ -286,7 +294,7 @@ impl App {
         Ok(true)
     }
 
-    async fn lease(self: &Arc<Self>, id: &str) -> Res<Lease> {
+    pub(crate) async fn lease(self: &Arc<Self>, id: &str) -> Res<Lease> {
         let s = self.session(id)?;
         if s.site.single_connection {
             let mut g = s.client.clone().lock_owned().await;
@@ -300,12 +308,20 @@ impl App {
         Ok(Lease::Own(Box::new(self.dial(&s.site, &s.password).await?.0)))
     }
 
-    fn give_back(&self, id: &str, lease: Lease) {
+    pub(crate) fn give_back(&self, id: &str, lease: Lease) {
         match lease {
             Lease::Own(c) if c.usable() && self.sessions.lock().unwrap().contains_key(id) => self.idle.lock().unwrap().entry(id.into()).or_default().push((*c, Instant::now())),
             Lease::Own(_) => {}
             Lease::Shared(mut g) => if !g.as_ref().is_some_and(|c| c.usable()) { *g = None },
         }
+    }
+
+    /// Saca de una carpeta a la conexión de navegación y cierra las que quedaron libres: hay servidores que no borran donde haya alguien parado.
+    pub(crate) async fn step_out(&self, id: &str, to: &str) {
+        self.drop_idle(id);
+        let Ok(s) = self.session(id) else { return };
+        let mut g = s.client.lock().await;
+        if let Some(c) = g.as_mut().filter(|c| c.usable()) { c.hush(true); let r = c.leave(to).await; c.hush(false); if r.is_err() { *g = None; } }
     }
 
     // ---- Espacio y tamaños ----
@@ -818,7 +834,7 @@ impl App {
         self.changed.notify_one();
     }
 
-    pub fn busy(&self) -> usize { self.queue.lock().unwrap().jobs.iter().filter(|j| matches!(j.state, State::Waiting | State::Running | State::Ask)).count() }
+    pub fn busy(&self) -> usize { self.queue.lock().unwrap().jobs.iter().filter(|j| matches!(j.state, State::Waiting | State::Running | State::Ask)).count() + self.erasing.lock().unwrap().len() }
 
     pub fn snapshot(&self, elapsed: f64) -> Value {
         let mut q = self.queue.lock().unwrap();
@@ -1077,9 +1093,10 @@ mod live {
         std::fs::remove_file(server.join("prueba/movido.txt")).unwrap();
         mv(&["/prueba/x/ñandú y más", "/prueba/x/movido.txt"], "/prueba").await.unwrap();
         assert!(op(Op::List { path: "/no-existe".into() }).await.is_err());
-        assert!(op(Op::Remove { paths: vec![crate::remote::Target { path: "/".into(), dir: true }] }).await.is_err());
+        assert!(r.app.erase(&id, "t", vec![crate::remote::Target { path: "/".into(), dir: true }]).await.is_err());
         assert_eq!(r.ls(&id, "/prueba").await, ["movido.txt", "x", "ñandú y más"]);
-        op(Op::Remove { paths: vec![crate::remote::Target { path: "/prueba".into(), dir: true }] }).await.unwrap();
+        let v = r.app.erase(&id, "t", vec![crate::remote::Target { path: "/prueba".into(), dir: true }]).await.unwrap();
+        assert_eq!((v["failed"].as_u64(), v["gone"].as_u64()), (Some(0), v["found"].as_u64()), "{v}");
         assert!(!server.join("prueba").exists());
         r.app.disconnect(&id).await;
         assert!(op(Op::List { path: "/".into() }).await.is_err());
@@ -1106,6 +1123,70 @@ mod live {
         assert_eq!(v["host"], "127.0.0.1");
         assert_eq!(r.app.store.lock().unwrap().site(&s.id).unwrap().host, "127.0.0.1");
     }
+    /// Borra miles de archivos: avisa el avance, deja navegar mientras tanto, se puede cancelar y lo que falla no frena al resto.
+    async fn erases(s: Site) {
+        let r = rig();
+        let id = s.id.clone();
+        let home = r.root.join(s.port.to_string()).join("borrar");
+        let _ = std::fs::remove_dir_all(&home);
+        let fill = |n: usize| for d in 0..n { let p = home.join(format!("muchos/c{d}/ñ sub")); std::fs::create_dir_all(&p).unwrap(); for f in 0..50 { std::fs::write(p.join(format!("{f} a.bin")), "x").unwrap(); } };
+        fill(30);
+        std::fs::write(home.join("suelto.txt"), "x").unwrap();
+        std::fs::write(home.join("queda.txt"), "x").unwrap();
+        r.open(s).await;
+        let seen: Arc<Mutex<Vec<Value>>> = Default::default();
+        let got = seen.clone();
+        let app = App::new(Store::load(r.tmp.path().join("otro")), Arc::new(move |n, v| if n == "erase" { got.lock().unwrap().push(v) }));
+        app.sessions.lock().unwrap().extend(r.app.sessions.lock().unwrap().iter().map(|(k, v)| (k.clone(), v.clone())));
+        let end = app.session(&id).unwrap().site.endpoint();
+        let print = r.app.store.lock().unwrap().trusted(&end);
+        if let Some(p) = print { app.store.lock().unwrap().trust(&end, &p).unwrap(); }
+        let t = |p: &str, dir| crate::remote::Target { path: p.into(), dir };
+        // 30 carpetas con una adentro, 1500 archivos, la de arriba y el suelto.
+        let total = 30 * 2 + 1500 + 1 + 1;
+        let at = Instant::now();
+        let (v, slow) = tokio::join!(app.erase(&id, "1", vec![t("/borrar/muchos", true), t("/borrar/suelto.txt", false)]), async {
+            let mut slow = Duration::ZERO;
+            for _ in 0..5 { tokio::time::sleep(Duration::from_millis(60)).await; let a = Instant::now(); app.op(&id, Op::List { path: "/borrar".into() }).await.unwrap(); slow = slow.max(a.elapsed()); }
+            assert!(app.erase(&id, "2", vec![t("/borrar/muchos/c1", true)]).await.is_err() || !home.join("muchos").exists(), "no se borra dos veces lo mismo");
+            slow
+        });
+        println!("i borró {total} en {:?}; lo que más esperó la navegación: {slow:?}", at.elapsed());
+        let v = v.unwrap();
+        assert_eq!(v, json!({ "found": total, "gone": total, "cancelled": false, "failed": 0, "error": null }));
+        assert!(slow < Duration::from_secs(3), "navegar quedó trabado {slow:?}");
+        assert_eq!(std::fs::read_dir(&home).unwrap().count(), 1, "queda solo lo que no se pidió borrar");
+        let list = std::mem::take(&mut *seen.lock().unwrap());
+        assert!(list.len() > 1 && list.last().unwrap()["over"] == true && list.windows(2).all(|w| w[0]["gone"].as_u64() <= w[1]["gone"].as_u64()), "{list:?}");
+
+        // Cancelar corta enseguida, no borra lo que no llegó a borrar y la conexión sigue sirviendo.
+        fill(30);
+        let (v, ()) = tokio::join!(app.erase(&id, "3", vec![t("/borrar/muchos", true)]), async {
+            for _ in 0..2000 { tokio::time::sleep(Duration::from_millis(5)).await; let e = app.erasing.lock().unwrap().get("3").cloned(); if let Some(e) = e { if e.progress() > 40 { e.cancel(); break; } } }
+        });
+        let v = v.unwrap();
+        assert_eq!(v["cancelled"], true, "{v}");
+        assert!(v["gone"].as_u64().unwrap() < 1500 && home.join("muchos").exists(), "{v}");
+        app.op(&id, Op::List { path: "/borrar".into() }).await.unwrap();
+
+        // Un archivo que no se puede borrar: se borra todo lo demás y se dice cuál fue.
+        let held = home.join("muchos/c29/ñ sub/trabado.bin");
+        std::fs::create_dir_all(held.parent().unwrap()).unwrap();
+        std::fs::write(&held, "x").unwrap();
+        let lock = { use std::os::windows::fs::OpenOptionsExt; std::fs::OpenOptions::new().read(true).share_mode(1).open(&held).unwrap() };
+        let v = app.erase(&id, "4", vec![t("/borrar/muchos", true)]).await.unwrap();
+        assert_eq!(v["failed"], 1, "{v}");
+        assert!(v["error"].as_str().unwrap().contains("trabado.bin"), "{v}");
+        assert!(held.exists() && std::fs::read_dir(home.join("muchos")).unwrap().count() == 1, "{v}");
+        drop(lock);
+        let v = app.erase(&id, "5", vec![t("/borrar/muchos", true)]).await.unwrap();
+        assert_eq!((v["failed"].as_u64(), home.join("muchos").exists()), (Some(0), false), "{v}");
+        let _ = std::fs::remove_dir_all(&home);
+    }
+    #[tokio::test(flavor = "multi_thread")] #[ignore] async fn erase_ftp() { erases(site(2121, Protocol::Ftp)).await }
+    #[tokio::test(flavor = "multi_thread")] #[ignore] async fn erase_console() { erases(Site { single_connection: true, ..site(2122, Protocol::Ftp) }).await }
+    #[tokio::test(flavor = "multi_thread")] #[ignore] async fn erase_ps5() { erases(Site { max_transfers: 2, ..site(2127, Protocol::Ftp) }).await }
+    #[tokio::test(flavor = "multi_thread")] #[ignore] async fn erase_sftp() { erases(site(2222, Protocol::Sftp)).await }
     /// Mide carpetas, abandona lo que ya no hace falta y pregunta el espacio.
     async fn measures(s: Site, free: Option<Space>) {
         let r = rig();

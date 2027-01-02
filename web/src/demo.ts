@@ -54,6 +54,11 @@ window.ipc = {
   postMessage(raw) {
     if (raw.startsWith("win:")) return;
     const { id, cmd, args } = JSON.parse(raw);
+    if (cmd === "erase") {
+      const e = { id: args.task, site: args.id, paths: args.paths.map((p: { path: string }) => p.path), found: 5000 };
+      for (let i = 1; i <= 30; i++) setTimeout(() => emit("erase", { ...e, counted: i > 4, gone: i > 4 ? (i - 4) * 190 : 0, over: i === 30 }), i * 300);
+      return void setTimeout(() => window.__lapiReply?.({ id, ok: true, data: { found: 5000, gone: 5000, failed: 0, cancelled: false, error: null } }), 9100);
+    }
     if (cmd === "sizes") return void (answer(cmd, args), setTimeout(() => window.__lapiReply?.({ id, ok: true }), 1500));
     setTimeout(() => { try { window.__lapiReply?.({ id, ok: true, data: answer(cmd, args) }); } catch (e) { window.__lapiReply?.({ id, ok: false, error: e as never }); } }, cmd === "connect" ? 400 : 30);
   },

@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { call, on, type Boot, type Entry, type Queue, type Settings, type Site, type Update } from "./api";
+import { call, on, type Boot, type Entry, type Erase, type Erased, type Queue, type Settings, type Site, type Update } from "./api";
 
 function store<T>(value: T) {
   const subs = new Set<() => void>();
@@ -40,6 +40,20 @@ export function showPlace(src: string | null, go?: Col["go"], start?: string) {
 }
 export const online = store<Record<string, boolean>>({});
 export const queue = store<Queue>({ jobs: [], paused: false, speed: 0, left: 0, waiting: 0, running: 0, ask: 0, done: 0, errors: 0 });
+/** Borrados en marcha. `told`: ya lleva un rato, conviene mostrarlo abajo. */
+export const erases = store<(Erase & { told: boolean; stopping?: boolean })[]>([]);
+on<Erase>("erase", e => erases.set(v => (e.over ? v.filter(x => x.id !== e.id) : v.map(x => (x.id === e.id ? { ...x, ...e, told: true } : x)))));
+let nextErase = 1;
+/** Borra en un dispositivo. Se puede seguir usando el programa mientras tanto. */
+export async function erase(site: string, paths: { path: string; dir: boolean }[]) {
+  const id = `b${nextErase++}`;
+  erases.set(v => [...v, { id, site, paths: paths.map(p => p.path), counted: false, found: 0, gone: 0, over: false, told: false }]);
+  try { return await call<Erased>("erase", { id: site, task: id, paths }); } finally { erases.set(v => v.filter(x => x.id !== id)); }
+}
+export const stopErase = (id: string) => { erases.set(v => v.map(x => (x.id === id ? { ...x, stopping: true } : x))); return call("erase_cancel", { task: id }); };
+/** Cuánto lleva, de 0 a 100. Mientras cuenta todavía no se sabe. */
+export const erasedPct = (e: Erase) => (e.counted && e.found ? Math.min(100, (e.gone / e.found) * 100) : null);
+
 /** Versión nueva para ofrecer. */
 export const update = store<Update | null>(null);
 export const logs = store<LogLine[]>([]);

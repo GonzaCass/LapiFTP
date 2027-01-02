@@ -17,7 +17,6 @@ pub enum Op {
     Rename { from: String, to: String },
     /// Lleva archivos o carpetas a otra carpeta del mismo equipo, sin volver a transferirlos.
     Move { paths: Vec<String>, dir: String },
-    Remove { paths: Vec<Target> },
     Chmod { paths: Vec<String>, mode: u32 },
 }
 #[derive(Debug, Clone, Deserialize)]
@@ -39,7 +38,6 @@ impl Client {
     pub async fn stored(&mut self, p: &str) -> Res<Option<Entry>> { match self { Client::Ftp(c) => c.stored(p).await, Client::Sftp(c) => c.stat(p).await } }
     pub async fn mkdir(&mut self, p: &str) -> Res<()> { on!(self, c => c.mkdir(p).await) }
     pub async fn rename(&mut self, a: &str, b: &str) -> Res<()> { on!(self, c => c.rename(a, b).await) }
-    pub async fn delete(&mut self, p: &str) -> Res<()> { on!(self, c => c.delete(p).await) }
     pub async fn chmod(&mut self, p: &str, m: u32) -> Res<()> { on!(self, c => c.chmod(p, m).await) }
     pub async fn download<W: AsyncWrite + Unpin>(&mut self, p: &str, at: u64, f: &mut W, m: &Meter) -> Res<()> { on!(self, c => c.download(p, at, f, m).await) }
     pub async fn upload<R: AsyncRead + Unpin>(&mut self, p: &str, at: u64, f: &mut R, m: &Meter) -> Res<()> { on!(self, c => c.upload(p, at, f, m).await) }
@@ -48,10 +46,22 @@ impl Client {
     pub async fn space(&mut self, p: &str) -> Res<Option<Space>> { on!(self, c => c.space(p).await) }
     /// Lista sin anotar los comandos en el registro: medir una carpeta son miles.
     pub async fn peek(&mut self, p: &str) -> Res<Vec<Entry>> {
-        if let Client::Ftp(c) = self { c.quiet = true; }
+        self.hush(true);
         let r = self.list(p).await;
-        if let Client::Ftp(c) = self { c.quiet = false; }
+        self.hush(false);
         r
+    }
+    /// Deja de anotar en el registro cada comando.
+    pub fn hush(&mut self, on: bool) { if let Client::Ftp(c) = self { c.quiet = on; } }
+    pub async fn rmdir(&mut self, p: &str) -> Res<()> { on!(self, c => c.rmdir(p).await) }
+    /// Sale de la carpeta donde está parada la conexión.
+    pub async fn leave(&mut self, to: &str) -> Res<()> { if let Client::Ftp(c) = self { c.leave(to).await? } Ok(()) }
+    /// Por SFTP se piden varios a la vez; por FTP va uno atrás del otro.
+    pub async fn delete_many(&mut self, paths: &[String]) -> Vec<Res<()>> {
+        match self {
+            Client::Sftp(c) => { let c = &*c; futures_util::future::join_all(paths.iter().map(|p| c.delete(p))).await }
+            Client::Ftp(c) => { let mut out = vec![]; for p in paths { out.push(c.delete(p).await); } out }
+        }
     }
     pub async fn quit(self) { on!(self, c => c.quit().await) }
 
@@ -61,26 +71,6 @@ impl Client {
             Err(Fail::Msg(m)) => if self.list(p).await.is_ok() { Ok(()) } else { Err(Fail::Msg(m)) },
             other => other,
         }
-    }
-
-    /// Borra una carpeta con todo lo que tiene. Los enlaces se borran, no se siguen.
-    async fn remove_tree(&mut self, root: &str) -> Res<()> {
-        let mut dirs = vec![root.to_string()];
-        let mut i = 0;
-        while i < dirs.len() {
-            let dir = dirs[i].clone();
-            for e in self.list(&dir).await? {
-                let p = join(&dir, &e.name);
-                if e.dir && !e.link { dirs.push(p) } else { self.delete(&p).await? }
-            }
-            i += 1;
-        }
-        // Varios servidores no borran la carpeta en la que están parados.
-        if let Client::Ftp(c) = self { c.leave(split(root).0).await?; }
-        for d in dirs.iter().rev() {
-            on!(self, c => c.rmdir(d).await)?;
-        }
-        Ok(())
     }
 
     pub async fn run(&mut self, op: &Op) -> Res<Vec<Entry>> {
@@ -110,10 +100,6 @@ impl Client {
                     })?;
                 }
             }
-            Op::Remove { paths } => for t in paths {
-                if t.path.trim_matches('/').is_empty() { return Err("No se puede borrar la carpeta raíz.".into()); }
-                if t.dir { self.remove_tree(&t.path).await? } else { self.delete(&t.path).await? }
-            },
             Op::Chmod { paths, mode } => for p in paths { self.chmod(p, *mode).await? },
         }
         Ok(vec![])

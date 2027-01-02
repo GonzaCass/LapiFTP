@@ -18,6 +18,9 @@ export type Job = {
   state: "waiting" | "running" | "ask" | "done" | "skipped" | "error"; existing: { size: number; mtime: number | null; new_size: number; new_mtime: number | null } | null;
 };
 export type Queue = { jobs: Job[]; paused: boolean; speed: number; left: number; waiting: number; running: number; ask: number; done: number; errors: number };
+/** Un borrado en marcha en un dispositivo. */
+export type Erase = { id: string; site: string; paths: string[]; /** Ya se sabe cuánto hay. */ counted: boolean; found: number; gone: number; over: boolean };
+export type Erased = { found: number; gone: number; failed: number; cancelled: boolean; error: string | null };
 export type Found = Site & { locked: boolean; already: boolean };
 
 export class Failure extends Error {

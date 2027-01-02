@@ -4,11 +4,11 @@ import { call, on, type Entry } from "./api";
 import { DeviceIcon } from "./devices";
 import { PermsDialog, PromptDialog } from "./dialogs";
 import { confirm, toast, toastError } from "./kit/feedback";
-import { plural } from "./kit/lib";
+import { num, plural } from "./kit/lib";
 import { folderName, Pane, same, toggleFolder, type Mark, type Way } from "./Pane";
 import type { MenuItem } from "./Menu";
 import { useSizes } from "./sizes";
-import { boot, open, saveFolders, saveSettings, settings, sites, siteName, views, type Col } from "./state";
+import { boot, erase, erasedPct, erases, open, saveFolders, saveSettings, settings, sites, siteName, views, type Col } from "./state";
 
 export const parentRemote = (p: string) => p.replace(/\/+$/, "").replace(/\/[^/]*$/, "") || "/";
 export const inside = (dir: string, name: string, local: boolean) => (local ? dir.replace(/\\?$/, "\\") : dir.replace(/\/?$/, "/")) + name;
@@ -42,6 +42,7 @@ export function Column({ col, others, current, onCurrent, marks, dropping, over,
   const { key, src } = col;
   const local = !src;
   const conf = settings.use();
+  const erasing = erases.use();
   const saved = sites.use();
   const site = open.use().find(o => o.site.id === src)?.site;
   const [state, setState] = useState<{ path: string; entries: Entry[]; hidden?: Set<string>; parent: string | null; loading: boolean; error: string | null; way?: Way }>({ path: "", entries: [], parent: null, loading: true, error: null });
@@ -175,14 +176,23 @@ export function Column({ col, others, current, onCurrent, marks, dropping, over,
       ? { title: `¿Borrar de ${placeName(src)}?`, body: `Vas a borrar ${what}. En el dispositivo no hay papelera: no se puede deshacer.`, ok: "Borrar", danger: true }
       : { title: "¿Mandar a la papelera?", body: `Vas a mandar a la papelera ${what}.`, ok: "Mandar a la papelera", danger: true });
     if (!yes) return;
-    setState(s => ({ ...s, loading: true }));
+    const paths = list.map(e => inside(dir, e.name, local));
     try {
-      if (src) { await run({ op: "remove", paths: list.map(e => ({ path: inside(dir, e.name, false), dir: e.dir && !e.link })) }); toast("Borrado."); }
-      else await call("trash", { paths: list.map(e => inside(dir, e.name, true)) });
+      if (src) {
+        const r = await erase(src, list.map((e, i) => ({ path: paths[i], dir: e.dir && !e.link })));
+        if (r.cancelled) toast(r.gone ? `Cancelado: se llegaron a borrar ${num(r.gone)} de ${num(r.found)} elementos.` : "Cancelado: no se borró nada.");
+        else if (r.error) toast(`No se ${r.failed === 1 ? "pudo borrar 1 elemento" : `pudieron borrar ${num(r.failed)} elementos`} de ${num(r.found)}. ${r.error}`, "err");
+        else toast(list.length === 1 ? `Borrado: ${list[0].name}` : `Borrados ${plural(list.length, "elemento", "elementos")}.`);
+      } else { setState(s => ({ ...s, loading: true })); await call("trash", { paths }); }
     } catch (e) { toastError(e); }
-    list.forEach(e => changed(inside(dir, e.name, local), true));
-    refresh();
+    paths.forEach(p => changed(p, true));
+    // Si mientras tanto se entró a lo que se borró, se vuelve a donde estaba.
+    const sep = local ? "\\" : "/";
+    if (src && paths.some(p => now.current === p || now.current.startsWith(p + sep))) go(now.current).then(ok => { if (ok === false) go(dir); });
+    else refresh();
   };
+  /** Lo que se está borrando en esta carpeta, y cuánto lleva. */
+  const fading = new Map(src ? erasing.filter(e => e.site === src).flatMap(e => e.paths.filter(p => parentRemote(p) === (state.path.replace(/\/+$/, "") || "/")).map(p => [p.split("/").pop()!, erasedPct(e)] as const)) : []);
   const pick = (list: Entry[]) => onMoving({ src, dir: now.current, names: list.map(e => e.name) });
   const mine = moving && moving.src === src ? moving : null;
   const moveHere = () => {
@@ -225,7 +235,7 @@ export function Column({ col, others, current, onCurrent, marks, dropping, over,
 
   return (
     <>
-      <Pane pane={key} name={placeName(src)} far={!!src} current={current} onCurrent={onCurrent} {...state} marks={marks} dropping={dropping} over={over} moving={mine} sizes={sizes} space={space}
+      <Pane pane={key} name={placeName(src)} far={!!src} current={current} onCurrent={onCurrent} {...state} marks={marks} dropping={dropping} over={over} moving={mine} fading={fading} sizes={sizes} space={space}
         title={<>{site ? <DeviceIcon site={site} size="sm" /> : <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-raised"><Laptop className="size-4.5 text-muted" /></span>}<span className="min-w-0 truncate" title={placeName(src)}>{placeName(src)}</span></>}
         headMenu={headMenu} onClose={onClose} found={found} canUp={!!state.parent} onUp={() => state.parent && navigate(state.parent)} canBack={trail.current.at > 0} drives={src ? undefined : boot.get()?.drives} favorites={favorites} onFavorite={star}
         sending={others.length === 0 ? null : others.length === 1 ? copyLabel(others[0]) : "Copiar a…"} emptyHint={src ? "Carpeta vacía. Arrastrá archivos acá para copiarlos." : "Carpeta vacía."}

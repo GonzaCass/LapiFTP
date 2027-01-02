@@ -17,6 +17,7 @@ export type PaneHandle = { focus: () => void };
 
 type Props = {
   pane: number; /** Cómo se llama el lugar que muestra. */ name: string; /** Es el panel que se está usando: solo ahí queda algo elegido. */ current: boolean; onCurrent: () => void; /** Muestra un dispositivo, no esta PC. */ far: boolean; /** Texto del botón para copiar lo elegido; null si no hay a dónde. */ sending: string | null; title: ReactNode; headMenu: MenuItem[]; onClose?: () => void; /** Archivo que hay que dejar elegido y a la vista. */ found: { name: string } | null; emptyHint: string; canBack: boolean; path: string; entries: Entry[]; hidden?: Set<string>; loading: boolean; error: string | null; marks?: Map<string, Mark>;
+  /** Lo que se está borrando, con cuánto lleva. */ fading?: Map<string, number | null>;
   sizes: Map<string, Size>; /** `null`: el equipo no lo informa. */ space?: Space | null;
   drives?: string[]; favorites: string[]; onFavorite: (path: string) => void; dropping: boolean; onOpen: (path: string) => void; onStep: (n: 1 | -1) => void; way?: Way; onRefresh: () => void; onUp: () => void; canUp: boolean;
   onNewFolder: () => void; onDelete: (e: Entry[]) => void; onRename: (e: Entry) => void; onSend: (e: Entry[], at: { clientX: number; clientY: number }) => void; menu: (e: Entry[]) => MenuItem[]; onDrag: (e: Entry[], ev: PointerEvent) => void;
@@ -273,10 +274,11 @@ export const Pane = forwardRef<PaneHandle, Props>(function Pane(props, ref) {
             {visible.map((e, i) => {
               const on = picked.has(e.name);
               const mark = marks?.get(e.name);
+              const fade = props.fading?.get(e.name);
               return (
                 <div key={e.name} role="option" aria-selected={on} data-drop={e.dir ? full(e.name) : undefined} style={{ top: (first + i) * ROW, height: ROW }} onPointerDown={ev => press(e, ev)} onDoubleClick={ev => enter(e, ev)} onContextMenu={ev => { ev.stopPropagation(); context(ev, e); }}
-                  className={cn("absolute inset-x-1 grid items-center gap-2 rounded-md px-2 text-[13px] transition-[background-color,opacity] duration-100", cols, on ? "bg-primary/22" : "hover:bg-raised", props.current && cursor === e.name && "ring-1 ring-primary/50 ring-inset", (loading || taken.includes(e.name)) && "opacity-60", e.dir && aimed(full(e.name)))}>
-                  <span className="flex min-w-0 items-center gap-2"><FileIcon e={e} /><span className="truncate whitespace-pre" title={e.name.length > 30 ? e.name : undefined}>{e.name}</span>{e.link && <span className="shrink-0 text-[11px] text-subtle">enlace</span>}{mark && <i title={MARK[mark].text} className={cn("size-2 shrink-0 rounded-full", MARK[mark].cls)} />}</span>
+                  className={cn("absolute inset-x-1 grid items-center gap-2 rounded-md px-2 text-[13px] transition-[background-color,opacity] duration-100", cols, on ? "bg-primary/22" : "hover:bg-raised", props.current && cursor === e.name && "ring-1 ring-primary/50 ring-inset", (loading || taken.includes(e.name) || fade !== undefined) && "opacity-60", e.dir && aimed(full(e.name)))}>
+                  <span className="flex min-w-0 items-center gap-2"><FileIcon e={e} /><span className="truncate whitespace-pre" title={e.name.length > 30 ? e.name : undefined}>{e.name}</span>{e.link && <span className="shrink-0 text-[11px] text-subtle">enlace</span>}{fade !== undefined && <span className="shrink-0 text-[11px] text-bad tabular-nums">{fade === null ? "Borrando…" : `Borrando ${Math.floor(fade)}%`}</span>}{mark && <i title={MARK[mark].text} className={cn("size-2 shrink-0 rounded-full", MARK[mark].cls)} />}</span>
                   <span className="text-right text-[12.5px] whitespace-nowrap text-muted tabular-nums">{e.dir ? <FolderSize s={sizes.get(e.name)} /> : fmtBytes(e.size)}</span>
                   <span className={cn("truncate text-[12.5px] text-muted tabular-nums", wide)}>{fmtDate(e.mtime)}</span>
                   {remote && <span className={cn("text-[12px] text-subtle tabular-nums", widest)}>{e.perm}</span>}
